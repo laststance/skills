@@ -16,6 +16,7 @@ async function plannedNext(fx, extra) {
   const session = await scannedSession(fx, extra);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: session.revision, candidateIds: [id] }, VIEWER);
   return { session, id, plan };
 }
@@ -184,6 +185,7 @@ test('an npm cache cleaned by the tool is reported as observed-missing, not a di
   Object.assign(session.cachedRecipeCtx, { cli: session.cli });
   const id = idFor(session, path.join(npmRoot, '_cacache'));
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [{ ...safeAssessment(id, 'npm-cache'), purpose: 'npm cache' }] });
+  session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: session.revision, candidateIds: [id] }, VIEWER);
   // Act
   await session.confirmPlan(plan.planId, { manifestHash: plan.manifestHash, nonce: plan.nonce }, VIEWER);
@@ -214,19 +216,20 @@ test('space metrics keep Trash moves, estimates, tool receipts and the volume de
   });
 });
 
-// protects: plans pause while the agent is away | fails_when: a disconnected session creates a new plan | no_claim: host auto-resume
-test('a new cleanup plan is refused while the agent is disconnected', async () => {
+test('a checked and verified item can enter an exact plan while the agent is disconnected', async () => {
   // Arrange
   const fx = await makeFixture();
   const session = await scannedSession(fx);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: true });
   session.agent.leaseUntil = Date.now() - 1;
   session.tick();
   // Act
-  const attempt = session.createPlan({ scanId: session.scanId, revision: session.revision, candidateIds: [id] }, VIEWER);
+  const plan = await session.createPlan({ scanId: session.scanId, revision: session.revision, candidateIds: [id] }, VIEWER);
   // Assert
-  await assert.rejects(attempt, { code: 'agent-disconnected' });
+  assert.equal(session.agentStatus().connected, false);
+  assert.deepEqual(plan.entries.map(item => [item.path, item.operation]), [[path.join(fx.project, '.next'), 'remove']]);
   assert.equal(await exists(path.join(fx.project, '.next')), true);
   await fx.cleanup();
 });

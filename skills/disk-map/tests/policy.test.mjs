@@ -134,7 +134,7 @@ test('sub-megabyte candidates remain individually pageable while the viewer grou
 });
 
 // protects: safe needs evidence | fails_when: a name, size or age alone enables selection | no_claim: documentation truth
-test('a .next folder is not preselected until the agent supplies local and documentation evidence', async () => {
+test('a .next folder needs local evidence and documentation before the user can check it', async () => {
   // Arrange
   const fx = await makeFixture();
   const session = await scannedSession(fx);
@@ -145,15 +145,17 @@ test('a .next folder is not preselected until the agent supplies local and docum
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [noDocs] });
   const withoutDocs = { risk: session.candidates.get(id).risk, selected: session.candidates.get(id).selected };
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [safeAssessment(id)] });
+  const verified = { risk: session.candidates.get(id).risk, selected: session.candidates.get(id).selected };
+  session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: true });
   // Assert
   assert.deepEqual(detectedOnly, { risk: 'unassessed', selected: false });
   assert.deepEqual(withoutDocs, { risk: 'review', selected: false });
-  assert.equal(session.candidates.get(id).risk, 'safe');
+  assert.deepEqual(verified, { risk: 'safe', selected: false });
   assert.equal(session.candidates.get(id).selected, true);
   await fx.cleanup();
 });
 
-// protects: executor checks gate safe | fails_when: an in-use project is preselected | no_claim: every way a process can hold files
+// protects: executor checks gate safe | fails_when: an in-use project is rated safe | no_claim: every way a process can hold files
 test('a build folder whose project has an open working directory is downgraded to review', async () => {
   // Arrange
   const fx = await makeFixture();
@@ -202,6 +204,7 @@ test('an item the user unchecked stays unchecked after the agent reassesses it a
   const session = await scannedSession(fx);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: true });
   session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: false });
   // Act
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [{ ...safeAssessment(id), reason: 'Still regenerable.' }] });
@@ -218,6 +221,7 @@ test('downgrading a selected safe item unchecks it and invalidates the pending p
   const session = await scannedSession(fx);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: session.revision, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: session.revision, candidateIds: [id] }, VIEWER);
   // Act
   await session.assess({ scanId: session.scanId, revision: session.revision, assessments: [{ ...safeAssessment(id), risk: 'review', recipe: 'trash' }] });

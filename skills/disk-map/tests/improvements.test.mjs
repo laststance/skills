@@ -25,6 +25,7 @@ test('cleanup completion reaches the invoking agent with reports and is acknowle
   const scan = await session.nextEvent(1);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: 0, messageId: scan.messageId, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   // Act
   await session.confirmPlan(plan.planId, plan, VIEWER);
@@ -53,6 +54,7 @@ test('a skipped cleanup and a Trash restore each produce an accurate completion 
   await session.mailbox.answer((await session.nextEvent(1)).messageId);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const first = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   await writeBytes(path.join(fx.project, '.next', 'Cookies'), 8);
   // Act
@@ -86,6 +88,7 @@ test('idle polling pauses with saved reports and resume never revives an old cle
   const scan = await session.nextEvent(1);
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: 0, messageId: scan.messageId, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   session.lastViewerActivity = Date.now() - 2000;
   // Act
@@ -224,6 +227,7 @@ test('container-only protection permits verified child caches and reports cascad
   const parent = idFor(session, parentPath);
   const child = idFor(session, path.join(parentPath, 'Cache'));
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(child, 'app-cache')] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [child], selected: true });
   // Act
   const subtree = await session.assess({ scanId: session.scanId, revision: 0, assessments: [{ ...reviewAssessment(parent), risk: 'protected' }] });
   const container = await session.assess({ scanId: session.scanId, revision: 0, assessments: [{ ...reviewAssessment(parent), risk: 'protected', protectionScope: 'container' }] });
@@ -231,7 +235,7 @@ test('container-only protection permits verified child caches and reports cascad
   assert.deepEqual(subtree.affected.find((item) => item.candidateId === child).previous, { risk: 'safe', selected: true });
   assert.equal(subtree.affected.find((item) => item.candidateId === child).selected, false);
   assert.equal(container.affected.find((item) => item.candidateId === child).risk, 'safe');
-  assert.equal(session.candidates.get(child).selected, true);
+  assert.equal(session.candidates.get(child).selected, false);
   assert.equal(session.candidates.get(parent).risk, 'protected');
   await assert.rejects(session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [parent] }, VIEWER), { code: 'not-eligible' });
   assert.throws(() => validateAssessment({ ...safeAssessment(child), protectionScope: 'container' }), { code: 'invalid-field' });

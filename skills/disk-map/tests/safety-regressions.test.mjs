@@ -74,6 +74,7 @@ test('protecting a child unselects its safe parent and prevents a cleanup plan',
   const parentId = idFor(session, folder);
   const childId = idFor(session, valuable);
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(parentId)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [parentId], selected: true });
   // Act
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [{ ...reviewAssessment(childId), risk: 'protected' }] });
   // Assert
@@ -109,11 +110,13 @@ test('changing the consequences invalidates a pending plan even when the safe ra
   t.after(() => clearInterval(session.timer));
   const id = idFor(session, path.join(fx.project, '.next'));
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   // Act
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [{ ...safeAssessment(id), consequences: ['A large rebuild is required.'] }] });
   // Assert
   await assert.rejects(session.confirmPlan(plan.planId, { manifestHash: plan.manifestHash, nonce: plan.nonce }, VIEWER), { code: 'plan-stale' });
+  assert.equal(session.getState(-1).summary.selected.count, 1);
   assert.equal(session.outcomes.length, 0);
 });
 
@@ -144,6 +147,7 @@ test('unchecking an item while its plan is being prepared prevents that plan fro
   const target = path.join(fx.project, '.next');
   const id = idFor(session, target);
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   const lstat = fsp.lstat;
@@ -181,6 +185,7 @@ test('a new protected descendant prevents a package cache cleanup command from r
   for (const ctx of [session.policyCtx, session.recipeCtx, session.cachedRecipeCtx]) ctx.cli = session.cli;
   const id = idFor(session, cache);
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id, 'npm-cache')] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   await writeBytes(path.join(cache, 'index-v5', 'Cookies'), 32);
   // Act
@@ -235,6 +240,7 @@ test('cleaning the scan root finishes with an empty map and an operation report'
   t.after(() => clearInterval(session.timer));
   const id = idFor(session, root);
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   // Act
   await session.confirmPlan(plan.planId, { manifestHash: plan.manifestHash, nonce: plan.nonce }, VIEWER);
@@ -270,6 +276,7 @@ test('protecting a child during the open-file check prevents permanent deletion'
   t.after(() => clearInterval(session.timer));
   const id = idFor(session, target);
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   // Act
   await session.confirmPlan(plan.planId, { manifestHash: plan.manifestHash, nonce: plan.nonce }, VIEWER);
@@ -297,6 +304,7 @@ test('protecting a staged child keeps the staged data and reports its recovery p
   t.after(() => clearInterval(session.timer));
   const id = idFor(session, target);
   await session.assess({ scanId: session.scanId, revision: 0, assessments: [safeAssessment(id)] });
+  session.setSelection({ scanId: session.scanId, revision: 0, candidateIds: [id], selected: true });
   const plan = await session.createPlan({ scanId: session.scanId, revision: 0, candidateIds: [id] }, VIEWER);
   // Act
   await session.confirmPlan(plan.planId, { manifestHash: plan.manifestHash, nonce: plan.nonce }, VIEWER);

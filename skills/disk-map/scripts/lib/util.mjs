@@ -155,7 +155,7 @@ export function runFixed(file, args, { timeoutMs = 60_000, cwd, env, maxBuffer =
 /** True when `child` is strictly below `parent` (both absolute, normalized). */
 export function isInside(child, parent) {
   const rel = path.relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
 }
 
 export const isSameOrInside = (child, parent) => child === parent || isInside(child, parent);

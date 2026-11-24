@@ -3,6 +3,8 @@
 // recipe-specific usage checks. Agent text never becomes a command.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { bundledLume, checkStoppedVm, reviewTargetKind } from './review-targets.mjs';
+import { subtreeDigest } from './scanner.mjs';
 import { isSameOrInside, runFixed } from './util.mjs';
 
 export const RECIPES = ['build-output', 'derived-data', 'app-cache', 'npm-cache', 'pnpm-store', 'uv-cache', 'trash'];
@@ -139,6 +141,8 @@ export async function resolveCli({ env = process.env, exec = runFixed, home } = 
   out.uv = uv && /^uv \d+\.\d+/.test(uvVersion ?? '') && path.isAbsolute(uvCache ?? '')
     ? { exe: uv, version: uvVersion, cacheDir: uvCache }
     : { blocked: uv ? 'uv with a resolvable cache directory is required' : 'uv was not found on PATH' };
+  out.docker = { exe: await which('docker') };
+  out.lume = { exe: await which('lume') ?? await bundledLume(home) };
   return out;
 }
 
@@ -234,9 +238,9 @@ export async function listProcesses(ctx) {
  * @returns `{ pid, command, path }[]` — `command` is a known process label
  *   or "process", so mutable process titles cannot leak into review reasons.
  */
-export async function openPathsUnder(target, ctx) {
+export async function openPathsUnder(target, ctx, requireComplete = false) {
   const result = await (ctx.exec ?? runFixed)(ctx.lsofPath ?? '/usr/sbin/lsof', ['-nP', '-u', String(ctx.uid), '-Fpcn'], { timeoutMs: 30_000 });
-  if (!result.stdout && result.code !== 0) return null;
+  if (result.code !== 0 && (requireComplete || !result.stdout)) return null;
   // Each record starts with `p<pid>`, then `c<command>` once, then fd/`n` lines.
   const handles = [];
   let pid = null;
@@ -272,6 +276,19 @@ export async function isGitIgnored(repoRoot, target, ctx) {
 export async function checkRecipe(recipe, candidate, ctx) {
   const match = matchRecipe(recipe, candidate, ctx);
   if (!match.ok) return match;
+  const reviewKind = reviewTargetKind(candidate, ctx.home);
+  if (reviewKind && recipe !== 'trash') return { ok: false, reason: 'This item requires individual Trash review.' };
+  if (reviewKind === 'lume-vm') {
+    const layout = await subtreeDigest(candidate.path, { lumeBundle: true }).catch(() => null);
+    if (!layout || layout.protectedFound || layout.boundaryFound) return { ok: false, reason: 'The VM folder has an unknown layout or additional data.' };
+    const state = await checkStoppedVm(candidate, { ...ctx, exec: ctx.exec ?? runFixed });
+    if (!state.ok) return state;
+  }
+  if (reviewKind === 'ignored-output') {
+    // An ignored directory can still contain files already tracked in the Git index.
+    const tracked = await (ctx.exec ?? runFixed)(ctx.gitPath ?? '/usr/bin/git', ['--literal-pathspecs', '-C', candidate.repoRoot, 'ls-files', '--cached', '--', path.relative(candidate.repoRoot, candidate.path)], { timeoutMs: 15_000 });
+    if (tracked.code !== 0 || tracked.stdout.length) return { ok: false, reason: 'The build directory contains tracked files or its Git status is unknown.' };
+  }
   if (candidate.repoRoot && (recipe === 'build-output' || recipe === 'trash')) {
     if (!(await isGitIgnored(candidate.repoRoot, candidate.path, ctx))) {
       return { ok: false, reason: 'Git does not report this folder as ignored; it may contain source files.' };
@@ -284,8 +301,8 @@ export async function checkRecipe(recipe, candidate, ctx) {
   const busy = processes.owners.includes(owner) || processes.recipes.includes(recipe);
   if (busy) return { ok: false, busy: true, reason: 'The owning application or tool is running. Quit it first; disk-map never stops apps.' };
   // Open-file checks also cover CLI tools whose executable name is only Node.
-  const scope = recipe === 'build-output' ? path.dirname(candidate.path) : candidate.path;
-  const open = await openPathsUnder(scope, ctx);
+  const scope = reviewKind === 'ignored-output' ? candidate.repoRoot : recipe === 'build-output' ? path.dirname(candidate.path) : candidate.path;
+  const open = await openPathsUnder(scope, ctx, Boolean(reviewKind || candidate.mapTrash));
   if (!open) return { ok: false, reason: 'Could not check open files; usage is unknown.' };
   if (open.length) {
     // Name the top offenders (one per process) so the user knows what to quit.

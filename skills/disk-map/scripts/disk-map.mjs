@@ -20,8 +20,7 @@ const EXIT = { ok: 0, usage: 1, preflight: 2, ended: 3, unreachable: 4, rejected
 
 const print = (value) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 const fail = (code, error, message, extra = {}) => {
-  print({ ok: false, error, message, ...extra });
-  process.exit(code);
+  throw Object.assign(new Error(message), { cliExitCode: code, cliResponse: { ok: false, error, message, ...extra } });
 };
 
 const requireAbsolute = (value, flag) => {
@@ -84,6 +83,29 @@ async function readBodyFile(file) {
   }
 }
 
+/**
+ * Open a new browser tab for the same live runtime after a tab was closed.
+ * The CLI passes the bootstrap capability to the local opener by default.
+ *
+ * @example
+ * await reopenViewer(session, false);
+ */
+async function reopenViewer(session, linkOnly) {
+  const origin = URL.canParse(session.origin) ? new URL(session.origin) : null;
+  if (!origin || origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port || origin.origin !== session.origin) {
+    fail(EXIT.rejected, 'invalid-session-origin', 'The session must point to its local disk-map runtime.');
+  }
+  const { viewerUrl } = await call(session, 'POST', '/agent/viewer-link', {});
+  const link = URL.canParse(viewerUrl) ? new URL(viewerUrl) : null;
+  if (link?.origin !== origin.origin || link.pathname !== '/' || link.search || link.username || link.password || !/^#t=[A-Za-z0-9_-]{43}$/.test(link.hash)) {
+    fail(EXIT.rejected, 'invalid-viewer-link', 'The runtime did not issue a valid local viewer link.');
+  }
+  if (linkOnly) return print({ ok: true, viewerUrl: link.href });
+  const opened = await runFixed('/usr/bin/open', [link.href], { timeoutMs: 10_000 });
+  if (opened.code !== 0) fail(EXIT.rejected, 'browser-open-failed', 'The browser did not open. Run reopen with --link-only to get a fresh private link.');
+  return print({ ok: true, opened: true });
+}
+
 async function start(values) {
   const requestedHome = requireAbsolute(values.home, '--home') ?? os.homedir();
   const dataVolume = '/System/Volumes/Data';
@@ -113,6 +135,7 @@ async function start(values) {
   await writePrivateJson(path.join(runDir, 'config.json'), {
     schemaVersion: SCHEMA_VERSION, runId, root, home, trashDir, stateDir, skillDir: SKILL_DIR, locale, recovered,
     fileNodeThreshold: values['file-node-threshold'] ? Number(values['file-node-threshold']) : 1024 * 1024, checks,
+    browserRelayEnabled: values['browser-relay'] === true,
   });
   const logFd = fs.openSync(path.join(runDir, 'runtime.log'), 'a', 0o600);
   const child = spawn(process.execPath, [SCRIPT, 'serve', '--run-dir', runDir], { detached: true, stdio: ['ignore', logFd, logFd], env: process.env });
@@ -123,48 +146,65 @@ async function start(values) {
   if (!fs.existsSync(sessionFile)) fail(EXIT.preflight, 'runtime-start-failed', `The runtime did not start. See ${path.join(runDir, 'runtime.log')}.`);
   const session = JSON.parse(await fsp.readFile(sessionFile, 'utf8'));
   if (values.open) await runFixed('/usr/bin/open', [session.viewerUrl], { timeoutMs: 10_000 });
-  print({ ok: true, session: sessionFile, viewerUrl: session.viewerUrl, runId, runDir, root, locale, pid: session.pid, checks, recovered: recovered.length, next: `node ${SCRIPT} next --session ${JSON.stringify(sessionFile)} --timeout 25` });
+  const waitResume = values['browser-relay'] ? ' --wait-resume' : '';
+  print({ ok: true, session: sessionFile, viewerUrl: session.viewerUrl, runId, runDir, root, locale, pid: session.pid, checks, recovered: recovered.length, next: `node ${SCRIPT} next --session ${JSON.stringify(sessionFile)} --timeout 25${waitResume}` });
 }
 
 async function serve(values) {
   const runDir = requireAbsolute(values['run-dir'], '--run-dir');
+  const sessionFile = path.join(runDir, 'session.json');
   const config = JSON.parse(await fsp.readFile(path.join(runDir, 'config.json'), 'utf8'));
   const aliases = config.root === '/System/Volumes/Data' ? await readFirmlinks() : new Map();
   const session = new Session({ ...config, runDir, aliases });
   const bridge = await startBridge(session, { assetsDir: path.join(SKILL_DIR, 'assets') });
+  let codexProgress;
   session.onStopped = () => {
-    bridge.server.close();
-    process.exit(0);
+    codexProgress?.finish();
+    bridge.server.close(() => process.exit(0));
   };
-  await writePrivateJson(path.join(runDir, 'session.json'), { schemaVersion: SCHEMA_VERSION, runId: config.runId, pid: process.pid, origin: bridge.origin, port: bridge.port, agentToken: bridge.agentToken, viewerUrl: bridge.viewerUrl, createdAt: new Date().toISOString() });
+  await writePrivateJson(sessionFile, { schemaVersion: SCHEMA_VERSION, runId: config.runId, pid: process.pid, origin: bridge.origin, port: bridge.port, agentToken: bridge.agentToken, viewerUrl: bridge.viewerUrl, createdAt: new Date().toISOString() });
+  if (config.browserRelayEnabled === true) {
+    const { createCodexWake } = await import('./lib/codex-wake.mjs');
+    session.attachBrowserRelay(createCodexWake({ sessionFile }));
+    const { createCodexProgress } = await import('./lib/codex-progress.mjs');
+    codexProgress = createCodexProgress({ session });
+    if (codexProgress) {
+      session.onChatClaim = codexProgress.track;
+      session.onHostChat = codexProgress.track;
+      session.onChatResolved = codexProgress.finish;
+    }
+  }
   const shutdown = () => session.stop().catch(() => {}).finally(() => session.onStopped());
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
-  session.startScan().catch((error) => {
-    session.phase = 'failed';
-    session.log(`scan failed: ${error.stack}`);
-  });
+  session.startBackgroundScan();
 }
 
 const COMMON = { session: { type: 'string' }, timeout: { type: 'string' }, file: { type: 'string' } };
 const SPECS = {
-  start: { root: { type: 'string' }, 'state-dir': { type: 'string' }, locale: { type: 'string' }, home: { type: 'string' }, 'trash-dir': { type: 'string' }, open: { type: 'boolean' }, 'file-node-threshold': { type: 'string' } },
+  start: { root: { type: 'string' }, 'state-dir': { type: 'string' }, locale: { type: 'string' }, home: { type: 'string' }, 'trash-dir': { type: 'string' }, open: { type: 'boolean' }, 'file-node-threshold': { type: 'string' }, 'browser-relay': { type: 'boolean' } },
   serve: { 'run-dir': { type: 'string' } },
-  next: COMMON, heartbeat: COMMON, respond: COMMON, assess: COMMON, status: COMMON, stop: COMMON,
-  resume: COMMON,
+  next: { ...COMMON, 'wait-resume': { type: 'boolean' } }, heartbeat: COMMON, progress: COMMON, respond: COMMON, assess: COMMON, status: COMMON, stop: COMMON,
+  resume: COMMON, 'host-chat': COMMON, 'tool-storage': COMMON, 'worktree-review': COMMON,
+  reopen: { session: { type: 'string' }, 'link-only': { type: 'boolean' } },
   candidates: { ...COMMON, revision: { type: 'string' }, kind: { type: 'string' }, cursor: { type: 'string' }, limit: { type: 'string' } },
   probe: { ...COMMON, revision: { type: 'string' }, 'candidate-id': { type: 'string' } },
   watch: { ...COMMON, interval: { type: 'string' } },
 };
 
 const USAGE = `Usage:
-  disk-map.mjs start [--root ABS_PATH] [--state-dir ABS_PATH] [--locale en|ja] [--open]
-  disk-map.mjs next --session ABS_PATH --timeout 25
+  disk-map.mjs start [--root ABS_PATH] [--state-dir ABS_PATH] [--locale en|ja] [--open] [--browser-relay]
+  disk-map.mjs reopen --session ABS_PATH [--link-only]
+  disk-map.mjs next --session ABS_PATH --timeout 25 [--wait-resume]
   disk-map.mjs heartbeat --session ABS_PATH
   disk-map.mjs watch --session ABS_PATH [--interval 45]
+  disk-map.mjs host-chat --session ABS_PATH --file ABS_JSON
+  disk-map.mjs progress --session ABS_PATH --file ABS_JSON
   disk-map.mjs respond --session ABS_PATH --file ABS_JSON
   disk-map.mjs assess --session ABS_PATH --file ABS_JSON
   disk-map.mjs status --session ABS_PATH
+  disk-map.mjs tool-storage --session ABS_PATH
+  disk-map.mjs worktree-review --session ABS_PATH --file ABS_JSON
   disk-map.mjs candidates --session ABS_PATH --revision N [--kind candidates|largest] [--cursor N] [--limit 1..20]
   disk-map.mjs probe --session ABS_PATH --revision N --candidate-id UUID
   disk-map.mjs resume --session ABS_PATH
@@ -174,7 +214,8 @@ async function main() {
   const [command, ...rest] = process.argv.slice(2);
   if (!SPECS[command]) {
     process.stdout.write(`${USAGE}\n`);
-    process.exit(command ? EXIT.usage : EXIT.ok);
+    process.exitCode = command ? EXIT.usage : EXIT.ok;
+    return;
   }
   let values;
   try {
@@ -186,11 +227,15 @@ async function main() {
   if (command === 'serve') return serve(values);
   const session = await readSession(values.session);
   switch (command) {
+    case 'reopen':
+      return reopenViewer(session, values['link-only']);
     case 'next': {
       const timeout = Math.min(Math.max(Number(values.timeout ?? 25) || 25, 1), 300);
-      const event = await call(session, 'GET', `/agent/next?timeout=${timeout}`, null, (timeout + 15) * 1000);
-      print(event);
-      return process.exit(event.type === 'session-ended' ? EXIT.ended : event.type === 'session-paused' ? EXIT.paused : EXIT.ok);
+      const query = new URLSearchParams({ timeout, ...(values['wait-resume'] ? { waitResume: 1 } : {}) });
+      const event = await call(session, 'GET', `/agent/next?${query}`, null, (timeout + 15) * 1000);
+      // Let stdout drain before exit when hosts pipe a large event into their chat bridge.
+      process.exitCode = event.type === 'session-ended' ? EXIT.ended : event.type === 'session-paused' ? EXIT.paused : EXIT.ok;
+      return print(event);
     }
     case 'heartbeat':
       return print(await call(session, 'POST', '/agent/heartbeat', {}));
@@ -199,19 +244,27 @@ async function main() {
       // session ends (exit 0) or the runtime disappears (exit 4 via `call`).
       const interval = Math.min(Math.max(Number(values.interval ?? 45) || 45, 1), 55) * 1000;
       for (;;) {
-        const beat = await call(session, 'POST', '/agent/heartbeat', {});
+        const beat = await call(session, 'POST', '/agent/heartbeat', { passive: true });
         if (beat.ended) return print({ ok: true, watch: 'ended' });
         if (beat.paused) {
-          print({ ok: true, watch: 'paused' });
-          return process.exit(EXIT.paused);
+          process.exitCode = EXIT.paused;
+          return print({ ok: true, watch: 'paused' });
         }
         await new Promise((resolve) => setTimeout(resolve, interval));
       }
     }
+    case 'host-chat':
+      return print(await call(session, 'POST', '/agent/host-chat', await readBodyFile(values.file)));
+    case 'progress':
+      return print(await call(session, 'POST', '/agent/progress', await readBodyFile(values.file)));
     case 'respond':
       return print(await call(session, 'POST', '/agent/responses', await readBodyFile(values.file)));
     case 'assess':
       return print(await call(session, 'POST', '/agent/assessments', await readBodyFile(values.file), 120_000));
+    case 'tool-storage':
+      return print(await call(session, 'GET', '/agent/tool-storage', null, 180_000));
+    case 'worktree-review':
+      return print(await call(session, 'POST', '/agent/worktree-review', await readBodyFile(values.file), 180_000));
     case 'status':
       return print(await call(session, 'GET', '/agent/status'));
     case 'candidates': {
@@ -231,4 +284,7 @@ async function main() {
   }
 }
 
-main().catch((error) => fail(EXIT.rejected, 'internal', error.message));
+main().catch(error => {
+  process.exitCode = error.cliExitCode ?? EXIT.rejected;
+  print(error.cliResponse ?? { ok: false, error: 'internal', message: error.message });
+});

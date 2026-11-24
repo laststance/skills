@@ -45,7 +45,7 @@ test('the stylesheet disables motion for reduced-motion users and stacks the lay
   const css = await read(FILES.css);
   // Act
   const reduced = /@media \(prefers-reduced-motion: reduce\)[^}]*\{[^}]*transition: none !important/.test(css);
-  const narrow = /@media \(max-width: 1100px\)\s*\{\s*\.layout \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css);
+  const narrow = /@media \(max-width: 760px\)[\s\S]*?\.layout \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows:/.test(css);
   // Assert
   assert.deepEqual({ reduced, narrow }, { reduced: true, narrow: true });
 });

@@ -17,16 +17,27 @@ Do not bulk-read file contents. Never read conversations, browser profiles (Cook
 
 | Risk | When | Viewer behavior |
 |---|---|---|
-| `safe` | A permanent-cleanup recipe matches the exact path, local + documentation evidence, consequences stated, executor checks pass | Preselected (unless the user unchecked it) |
-| `review` | Personal or uncertain data: old recordings, downloads, model files, inactive agent conversation archives, `node_modules`, unknown app data | Unchecked; the user answers a question (Keep / Move to Trash / Investigate further). Trash only |
-| `protected` | Credentials, settings, active work, source, Docker/VM disks, app bundles, browser site data | Visible with the reason; no cleanup control |
-| `blocked` | Incomplete scan, missing tool, unsupported location | Visible with the reason; no cleanup control |
+| `safe` | A permanent-cleanup recipe matches the exact path, local + documentation evidence, consequences stated, executor checks pass | Available to check |
+| `review` | Personal or uncertain data such as old recordings, downloads, model files, inactive agent conversation archives, `node_modules` or unknown app data | The user can add an eligible item to the cleanup list, keep it, or ask about it. A selected item moves to Trash when the user confirms the final manifest. |
+| `protected` | Credentials, settings, active work, source, Docker/VM disks, app bundles, browser site data | Folder details explain why cleanup is unavailable. |
+| `blocked` | Incomplete scan, missing tool, unsupported location | Folder details show the condition that prevents cleanup. |
 
-The runtime protects these regardless of your proposal: credentials (`.ssh`, `.gnupg`, `.aws`, `.kube`, Keychains), browser site/auth stores (Cookies, Login Data, Sessions, Local Storage, IndexedDB, Service Worker), `~/Library/Preferences`, Mail/Messages/Safari/iCloud, the Chrome and Chrome Canary profiles, dotfiles in your home, agent settings (`~/.claude.json`, `~/.claude/settings.json`, `~/.codex/auth.json`, `~/.codex/config.toml`), repository and worktree roots, everything inside a Git work tree except `.next`, `.turbo` and `node_modules`, `*.app` bundles, Photos/Music libraries, Docker/VM disks, anything outside your home, folders that contain any of these, broad roots (`~`, `~/Library`, `~/Library/Caches`, `~/Library/Application Support`, `~/.cache`, …) and whole application data folders. A generic "yes" in chat cannot change this.
+The runtime protects these regardless of your proposal: credentials (`.ssh`, `.gnupg`, `.aws`, `.kube`, Keychains), browser site/auth stores (Cookies, Login Data, Sessions, Local Storage, IndexedDB, Service Worker), `~/Library/Preferences`, Mail/Messages/Safari/iCloud, the Chrome and Chrome Canary profiles, dotfiles in your home, agent settings (`~/.claude.json`, `~/.claude/settings.json`, `~/.codex/auth.json`, `~/.codex/config.toml`), repository and worktree roots, tracked source and Git work trees outside the verified build-output exceptions, `*.app` bundles, Photos/Music libraries, Docker/VM disks, anything outside your home, folders that contain any of these, broad roots (`~`, `~/Library`, `~/Library/Caches`, `~/Library/Application Support`, `~/.cache`, …) and whole application data folders. A generic "yes" in chat cannot change this.
 
 Protection applies to children of protected containers and to containers holding protected descendants. A narrow `--root` scan retains the enclosing Git repository context. An agent's `protected` assessment or a user's **Keep** decision also prevents cleanup through a parent selection. The whole conflicting target is refused; disk-map never claims to exclude a child while recursively removing its parent.
 
-Agent `protected` assessments default to `protectionScope: "subtree"`. Use `"container"` when only deletion of the parent as a whole is prohibited, such as Cursor's data root with independently verified Cache/Code Cache leaves. It still blocks the parent and its ancestors. The `affected` assessment response reveals changed child/parent risk and selection. Runtime protections and user **Keep** remain stronger; changing the assessment cannot clear Keep. Lume/OrbStack/Tart/Colima containers, `disk.img`, `data.img`, `swap.img`, and recognized VM formats are runtime-protected, including narrow scans.
+Agent `protected` assessments default to `protectionScope: "subtree"`. Use `"container"` when only deletion of the parent as a whole is prohibited, such as Cursor's data root with independently verified Cache/Code Cache leaves. It still blocks the parent and its ancestors. The `affected` assessment response reveals changed child/parent risk and selection. Runtime protections and user **Keep** remain stronger; changing the assessment cannot clear Keep. Lume/OrbStack/Tart/Colima storage roots and individual disk files remain protected, including narrow scans. For a broad container use container scope, then investigate a specific child. When the path is already runtime-protected, avoid duplicating the lock on every child.
+
+### Individual Trash review
+
+Probe the selected item. If the user is asking about a protected parent, identify a specific child by ID from the probe's largest immediate child directories or the size-ordered pages. When an earlier agent assessment was based on uncertain ownership, ask whether the user still needs the data and reassess that exact item. A chat answer supplies context. The user stages the folder with **Add to cleanup** and authorizes the operation in the final manifest.
+
+| Probe target | Required local checks | Ask about |
+|---|---|---|
+| `lume-vm` | One directly owned instance under `~/.lume`, recognized bundle files, exact storage and name in Lume, stopped with no provisioning or saved state, no open handles | Will you need this guest or anything stored only inside it? Moving the bundle makes the whole guest unavailable until restored. |
+| `ignored-output` | A specific `target`, `build` or `dist` directory inside a Git worktree, ignored and free of tracked files, no active project handles | Can these outputs be regenerated, or do they contain an artifact you want to keep? |
+
+Use a question, consequences and local probe evidence in the review assessment. Each target gets its own decision; the runtime checks again at selection, planning and execution. Unsupported layouts and unknown usage stay protected. [Lume VM management](https://cua.ai/docs/lume/guides/manage-vms)
 
 Use `probe` for process evidence. It emits only known app/tool labels and readiness, never raw `ps` lines, argv or environment values. Do not use `ps aux`, `ps … args`, `pgrep -af`, or copy raw diagnostic output into evidence. Write explanations in the invocation language.
 

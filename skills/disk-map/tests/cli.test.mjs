@@ -60,6 +60,37 @@ test('a CLI session scans, delivers the scan event, accepts a reply, and stops w
   await fx.cleanup();
 });
 
+test('reopening a viewer issues a fresh link for the original run without rewriting its session file', async (t) => {
+  // Arrange
+  const fx = await makeFixture();
+  const started = run('start', '--root', fx.home, '--home', fx.home, '--state-dir', fx.state, '--trash-dir', fx.trash, '--locale', 'ja');
+  assert.equal(started.code, 0);
+  const { session, viewerUrl } = started.json;
+  t.after(async () => { run('stop', '--session', session); await fx.cleanup(); });
+  const before = await fsp.readFile(session, 'utf8');
+  const origin = new URL(viewerUrl).origin;
+  const redeem = async link => fetch(origin + '/api/session', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: new URL(link).hash.slice(3) }),
+  });
+  const oldStatus = run('status', '--session', session);
+
+  // Act
+  const reopened = run('reopen', '--session', session, '--link-only');
+  assert.equal(reopened.code, 0);
+  const [original, replacement] = await Promise.all([redeem(viewerUrl), redeem(reopened.json.viewerUrl)]);
+  const viewer = await replacement.json();
+  const state = await fetch(origin + '/api/state', { headers: { Authorization: 'Bearer ' + viewer.viewerToken } }).then(response => response.json());
+
+  // Assert
+  assert.deepEqual([original.status, replacement.status, viewer.locale], [200, 200, 'ja']);
+  assert.equal(state.scanId, oldStatus.json.scanId);
+  assert.equal(new URL(reopened.json.viewerUrl).origin, origin);
+  assert.ok(reopened.json.viewerUrl !== viewerUrl, 'Reopen issues a fresh link');
+  assert.deepEqual(Object.keys(reopened.json).sort(), ['ok', 'viewerUrl']);
+  assert.ok(await fsp.readFile(session, 'utf8') === before, 'The original session descriptor stays byte-identical');
+});
+
 // protects: the lease survives between turns | fails_when: watch dies with the session running or never exits after it stops | no_claim: scheduler integration
 test('watch heartbeats until the session stops, then exits on its own', async () => {
   // Arrange
@@ -99,4 +130,25 @@ test('watch exits with the pause status instead of keeping an idle session alive
   // Assert
   assert.equal(code, 6);
   assert.deepEqual(JSON.parse(output), { ok: true, watch: 'paused' });
+});
+
+test('next delivers the complete viewer question when the host pipes a large event', async t => {
+  // Arrange
+  const fx = await makeFixture();
+  const question = { kind: 'chat', payload: { text: '相談内容'.repeat(64000) } };
+  const server = http.createServer((_req, res) => res.end(JSON.stringify(question)));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const file = path.join(fx.base, 'consumer.json');
+  await fsp.writeFile(file, JSON.stringify({ origin: 'http://127.0.0.1:' + server.address().port, agentToken: 'fixture' }), { mode: 0o600 });
+  t.after(async () => { server.closeAllConnections(); server.close(); await fx.cleanup(); });
+
+  // Act
+  const reader = spawn(process.execPath, [cliPath, 'next', '--session', file, '--timeout', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let output = '';
+  reader.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+  const code = await new Promise(resolve => reader.once('close', resolve));
+
+  // Assert
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(output), question);
 });

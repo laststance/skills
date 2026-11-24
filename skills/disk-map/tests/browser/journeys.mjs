@@ -34,13 +34,13 @@ const { chromium } = playwright.default ?? playwright;
 
 const fx = await makeFixture();
 for (let index = 0; index < 1000; index += 1) await writeBytes(path.join(fx.home, 'Downloads', 'many', `file-${String(index).padStart(4, '0')}.bin`), 4096 + index);
-const started = JSON.parse(execFileSync(process.execPath, [script, 'start', '--root', fx.home, '--home', fx.home, '--state-dir', fx.state, '--trash-dir', fx.trash, '--locale', 'en', '--file-node-threshold', '0'], { encoding: 'utf8' }));
+const fixtureEnv = { ...process.env };
+delete fixtureEnv.CODEX_THREAD_ID;
+const started = JSON.parse(execFileSync(process.execPath, [script, 'start', '--root', fx.home, '--home', fx.home, '--state-dir', fx.state, '--trash-dir', fx.trash, '--locale', 'en', '--file-node-threshold', '0'], { encoding: 'utf8', env: fixtureEnv }));
 const sessionFile = started.session;
 const agentToken = JSON.parse(await fsp.readFile(sessionFile, 'utf8')).agentToken;
 
-let lastAgentCall = Date.now();
 const cli = (command, ...args) => {
-  lastAgentCall = Date.now();
   const result = spawnSync(process.execPath, [script, command, '--session', sessionFile, ...args], { encoding: 'utf8' });
   return { code: result.status, json: JSON.parse(result.stdout || '{}') };
 };
@@ -139,7 +139,8 @@ await step('E1 map drill-down and breadcrumbs show the right region and path', a
 
 await step('E2 manual checkbox changes the selected count and persists', async () => {
   const box = page.locator('#recs .rec', { hasText: 'Next.js build output' }).locator('input[type="checkbox"]');
-  check(await box.isChecked(), 'safe item not preselected');
+  check(!await box.isChecked(), 'safe item was included without a check');
+  await box.check();
   await page.locator('#sel-summary', { hasText: '1 selected' }).waitFor();
   await box.uncheck();
   await page.locator('#sel-summary', { hasText: 'Nothing selected' }).waitFor();
@@ -148,25 +149,36 @@ await step('E2 manual checkbox changes the selected count and persists', async (
   return await page.locator('#sel-summary').textContent();
 });
 
-await step('E3 review dialog scopes consent to the listed path', async () => {
+await step('E3 a reviewed folder adds directly and stays in sync with its drawer', async () => {
   const row = page.locator('#recs .rec', { hasText: 'Old screen recordings' });
-  check(await row.locator('input[type="checkbox"]').isDisabled(), 'review checkbox enabled before an answer');
-  check(await row.locator('.hint').isVisible(), 'answer hint not visible');
-  await row.locator('.check-hint').click(); // the disabled checkbox itself opens the dialog
-  check(await page.locator('#review-dialog').evaluate((dialog) => dialog.open), 'dialog did not open from the disabled checkbox');
-  const listed = await page.locator('#review-body ul.mono li').allTextContents();
-  check(listed.length === 1 && listed[0].startsWith(path.join(fx.home, 'Movies', 'old-demo')), `listed ${listed}`);
-  await noLiteralNull('review dialog');
-  await page.locator('#review-body').getByRole('button', { name: 'Move to Trash' }).click();
+  const checkbox = row.getByRole('checkbox');
+  await checkbox.check();
   await page.locator('#sel-summary', { hasText: '2 selected' }).waitFor();
-  check(await row.locator('input[type="checkbox"]').isChecked(), 'review item not checked after Trash decision');
-  return listed[0];
+  check(await checkbox.isChecked(), 'Reviewed folder did not stay selected');
+  check(await page.locator('dialog[open]').count() === 0, 'Staging a reviewed folder opened a confirmation');
+
+  await row.getByRole('button', { name: 'Old screen recordings', exact: true }).click();
+  const drawer = page.locator('#drawer');
+  const folder = path.join(fx.home, 'Movies', 'old-demo');
+  await drawer.getByText(folder, { exact: true }).waitFor();
+  await noLiteralNull('recording drawer');
+  await drawer.getByRole('button', { name: 'Remove from cleanup', exact: true }).click();
+  await page.locator('#sel-summary', { hasText: '1 selected' }).waitFor();
+  check(!await checkbox.isChecked(), 'Removing from the drawer did not clear the recommendation checkbox');
+  await drawer.getByRole('button', { name: 'Add to cleanup', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Remove from cleanup', exact: true }).waitFor();
+  await page.locator('#sel-summary', { hasText: '2 selected' }).waitFor();
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  check((await fsp.stat(path.join(folder, 'take-1.mov'))).size === 500_000, 'Staging touched the recording before confirmation');
+  return folder;
 });
 
 await step('E5 chat question reaches the agent with context and the reply appears', async () => {
   await page.locator('#list button.link', { hasText: /^Documents$/ }).click();
-  await page.keyboard.press('Escape');
-  await page.locator('#context-text', { hasText: 'About: Documents' }).waitFor();
+  await page.getByRole('button', { name: 'Discuss in chat', exact: true }).click();
+  await page.locator('#context-text', { hasText: '~/Documents' }).waitFor();
+  const attached = nextEvent('context-changed');
+  cli('respond', '--file', await bodyFile({ messageId: attached.messageId, revision: 0, text: 'Attached Documents.' }));
   await page.fill('#chat-input', 'What is inside this folder?');
   await page.getByRole('button', { name: 'Send' }).click();
   const event = nextEvent('chat');
@@ -192,7 +204,6 @@ await step('E6 keyboard opens a region within 200 ms and focus returns on close'
 
 await step('E4 final manifest lists exactly the reviewed targets and execution matches it', async () => {
   cli('heartbeat');
-  await page.locator('#agent', { hasText: 'Agent connected' }).waitFor();
   await page.getByRole('button', { name: 'Clean Up' }).click();
   const rows = page.locator('#plan-dialog tbody tr');
   await rows.first().waitFor();
@@ -257,8 +268,13 @@ await step('E6 small screen and reduced motion keep primary actions reachable', 
 
 await step('E7 export is inert and contains no credentials', async () => {
   await page.getByRole('button', { name: 'Export report' }).click();
-  const text = await page.locator('#banner', { hasText: 'Report written to' }).textContent();
-  const snapshot = text.replace('Report written to ', '').trim();
+  const link = page.getByRole('link', { name: 'Download HTML report' });
+  await link.waitFor();
+  const downloading = page.waitForEvent('download');
+  await link.click();
+  const downloaded = await downloading;
+  const snapshot = path.join(out, downloaded.suggestedFilename());
+  await downloaded.saveAs(snapshot);
   const html = await fsp.readFile(snapshot, 'utf8');
   const viewerToken = await page.evaluate(() => sessionStorage.getItem('disk-map-viewer'));
   const bootstrap = new URL(started.viewerUrl).hash.slice(3);
@@ -272,16 +288,14 @@ await step('E7 export is inert and contains no credentials', async () => {
   return { snapshot: path.basename(snapshot), disabledButtons: disabled };
 });
 
-await step('E5 a silent agent shows as disconnected within 5 s of lease expiry and Clean Up pauses', async () => {
-  const waitStart = Date.now();
-  await page.locator('#agent', { hasText: 'Agent disconnected' }).waitFor({ timeout: 80_000 });
-  const secondsSilent = (Date.now() - lastAgentCall) / 1000;
-  check(secondsSilent <= 65.5, `disconnected after ${secondsSilent}s`);
-  check(await page.getByRole('button', { name: 'Clean Up' }).isDisabled(), 'Clean Up enabled while disconnected');
-  const help = await page.locator('#agent-help').textContent();
-  cli('heartbeat');
-  await page.locator('#agent', { hasText: 'Agent connected' }).waitFor({ timeout: 5000 });
-  return { secondsSilent: Number(secondsSilent.toFixed(1)), waitedMs: Date.now() - waitStart, help };
+await step('E5 an authenticated browser shows local availability separately from an unconfirmed Codex connection', async () => {
+  await page.locator('#agent').click();
+  const connection = page.getByRole('dialog', { name: 'Connection status' });
+  await connection.getByText('Connected to disk map', { exact: true }).waitFor();
+  await connection.getByText('Codex connection unconfirmed', { exact: true }).waitFor();
+  check(await connection.getByRole('button', { name: 'Reconnect' }).isEnabled(), 'Browser has no reconnect entry point');
+  await page.keyboard.press('Escape');
+  await connection.waitFor({ state: 'hidden' });
 });
 
 await step('ending the session disables live actions and tells the agent', async () => {

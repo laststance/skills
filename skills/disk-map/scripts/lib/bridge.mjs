@@ -5,11 +5,12 @@ import http from 'node:http';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { RECIPES } from './recipes.mjs';
-import { UUID_RE, appendJsonl, ensurePrivateDir, newId, newSecret, secretEquals } from './util.mjs';
+import { UUID_RE, appendJsonl, ensurePrivateDir, newId, newSecret, secretEquals, sha256 } from './util.mjs';
 
 export const LEASE_MS = 60_000;
 const SMALL_BODY = 64 * 1024;
 const ASSESS_BODY = 1024 * 1024;
+const VIEWER_LINK_TTL_MS = 5 * 60_000;
 
 /** Error carrying an HTTP status and a stable code; message is safe to show. */
 export class HttpError extends Error {
@@ -45,8 +46,7 @@ export class Mailbox {
     this.closed = false;
   }
 
-  async post(kind, payload) {
-    const id = newId();
+  async post(kind, payload, id = newId()) {
     // A large payload (a full scan brief) spills to a file so the agent's
     // tool output cannot truncate mid-JSON; the event carries the path.
     if (this.spillDir) {
@@ -55,12 +55,12 @@ export class Mailbox {
         await ensurePrivateDir(this.spillDir);
         const file = path.join(this.spillDir, `${id}.json`);
         await fsp.writeFile(file, JSON.stringify(payload, null, 2), { mode: 0o600 });
-        payload = { spilled: true, payloadFile: file, payloadBytes, note: 'Full payload too large for the event; read the JSON file at payloadFile.' };
+        payload = { revision: payload.revision, spilled: true, payloadFile: file, payloadBytes, note: 'Full payload too large for the event; read the JSON file at payloadFile.' };
       }
     }
     const message = { id, kind, payload, createdAt: new Date().toISOString(), state: 'pending', deliveries: 0, leaseUntil: 0 };
-    this.messages.set(message.id, message);
     await appendJsonl(this.file, { type: 'message', id: message.id, kind, payload, createdAt: message.createdAt });
+    this.messages.set(message.id, message);
     this.wake();
     this.onChange();
     return message;
@@ -73,6 +73,7 @@ export class Mailbox {
       if (message.state === 'pending' || (message.state === 'leased' && message.leaseUntil <= now)) {
         message.state = 'leased';
         message.leaseUntil = now + this.leaseMs;
+        message.claimedAt = new Date(now).toISOString();
         message.deliveries += 1;
         this.onChange();
         return { messageId: message.id, kind: message.kind, delivery: message.deliveries, redelivered: message.deliveries > 1, createdAt: message.createdAt, payload: message.payload };
@@ -81,18 +82,25 @@ export class Mailbox {
     return null;
   }
 
-  /** Wait up to `timeoutMs` for a message; null on timeout or close. */
-  next(timeoutMs) {
+  /** Wait for a real agent poll, dropping the waiter if its HTTP connection closes. */
+  next(timeoutMs, signal) {
+    if (this.closed || signal?.aborted) return Promise.resolve(null);
     const ready = this.take();
-    if (ready || this.closed) return Promise.resolve(ready);
+    if (ready) return Promise.resolve(ready);
     return new Promise((resolve) => {
-      const done = () => {
+      const finish = (event) => {
         clearTimeout(timer);
         this.waiters.delete(done);
-        resolve(this.take());
+        signal?.removeEventListener('abort', abort);
+        this.onChange();
+        resolve(event);
       };
+      const abort = () => finish(null);
+      const done = () => finish(this.closed ? null : this.take());
       const timer = setTimeout(done, timeoutMs);
       this.waiters.add(done);
+      signal?.addEventListener('abort', abort, { once: true });
+      this.onChange();
     });
   }
 
@@ -103,9 +111,14 @@ export class Mailbox {
   /** Extend every active lease (agent heartbeat during long investigations). */
   renew() {
     const now = this.now();
+    let renewed = false;
     for (const message of this.messages.values()) {
-      if (message.state === 'leased' && message.leaseUntil > now) message.leaseUntil = now + this.leaseMs;
+      if (message.state === 'leased' && message.leaseUntil > now) {
+        message.leaseUntil = now + this.leaseMs;
+        renewed = true;
+      }
     }
+    return renewed;
   }
 
   /** Mark a delivered message answered: 'ok' | 'duplicate' | 'unknown' | 'not-delivered'. */
@@ -124,9 +137,49 @@ export class Mailbox {
     return this.messages.get(id);
   }
 
+  /** Read one message's actual delivery state without claiming it. */
+  deliveryOf(id) {
+    const message = this.messages.get(id);
+    if (!message) return undefined;
+    if (message.state === 'answered') return 'acknowledged';
+    return message.state === 'leased' && message.leaseUntil > this.now() ? 'claimed' : 'queued';
+  }
+
+  /** Return expired deliveries to the queue and let any already waiting consumer claim them. */
+  expire() {
+    let expired = false;
+    const now = this.now();
+    for (const message of this.messages.values()) {
+      if (message.state !== 'leased' || !message.leaseUntil || message.leaseUntil > now) continue;
+      // A late answer from the original recipient is still valid until another poll claims the message.
+      message.leaseUntil = 0;
+      expired = true;
+    }
+    if (expired) {
+      this.wake();
+      this.onChange();
+    }
+  }
+
+  /** Count active readers and work leases independently of agent status heartbeats. */
+  activity() {
+    let working = false;
+    let queued = false;
+    const now = this.now();
+    for (const message of this.messages.values()) {
+      if (message.state === 'leased' && message.leaseUntil > now) working = true;
+      else if (message.state !== 'answered') queued = true;
+    }
+    return { listening: this.waiters.size > 0, working, queued };
+  }
+
   counts() {
     const counts = { pending: 0, leased: 0, answered: 0 };
-    for (const message of this.messages.values()) counts[message.state] += 1;
+    const now = this.now();
+    for (const message of this.messages.values()) {
+      const state = message.state === 'leased' && message.leaseUntil <= now ? 'pending' : message.state;
+      counts[state] += 1;
+    }
     return counts;
   }
 
@@ -142,9 +195,19 @@ export class Mailbox {
 const isString = (value, max) => typeof value === 'string' && value.length <= max;
 const RULES = {
   uuid: (value) => typeof value === 'string' && UUID_RE.test(value),
+  indexes: value => Array.isArray(value) && value.length <= 12_000 && value.every(i => Number.isSafeInteger(i) && i >= 0) && new Set(value).size === value.length,
+  worktreeIndexes: value => Array.isArray(value) && value.length > 0 && value.length <= 500 && RULES.indexes(value),
+  worktreeDecisions: value => Array.isArray(value) && value.length > 0 && value.length <= 500 && value.every(item =>
+    item && typeof item === 'object' && Object.keys(item).length === 2 && Object.hasOwn(item, 'key') && Object.hasOwn(item, 'decision') &&
+    typeof item.key === 'string' && /^[a-f0-9]{64}$/.test(item.key) && ['keep', 'remove'].includes(item.decision)) &&
+    new Set(value.map(item => item.key)).size === value.length,
   uuids: (value) => Array.isArray(value) && value.length <= 500 && value.every((item) => typeof item === 'string' && UUID_RE.test(item)),
   text: (value) => isString(value, 8000) && value.trim().length > 0,
   longText: (value) => isString(value, 16000) && value.trim().length > 0,
+  streamId: (value) => isString(value, 200) && value.trim().length > 0 && !/\p{Cc}/u.test(value),
+  replyOptions: value => Array.isArray(value) && value.length > 0 && value.length <= 8 &&
+    value.every(option => isString(option, 240) && option.length > 0 && option === option.trim() && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(option)) &&
+    new Set(value).size === value.length,
   int: (value) => Number.isSafeInteger(value) && value >= 0,
   bool: (value) => typeof value === 'boolean',
   token: (value) => isString(value, 200),
@@ -254,10 +317,27 @@ const send = (res, status, body) => {
  */
 export async function startBridge(session, { assetsDir }) {
   const agentToken = newSecret();
-  const bootstrap = { token: newSecret(), used: false };
+  const pendingLinks = new Map();
   const viewers = new Map();
   let port = 0;
   let origin = '';
+
+  /**
+   * Issue an independent, single-use browser link and remember only its digest.
+   * An unused startup link keeps its original lifetime for delayed first opens.
+   *
+   * @example
+   * const viewerUrl = issueViewerLink();
+   */
+  const issueViewerLink = (ttl = VIEWER_LINK_TTL_MS) => {
+    const now = Date.now();
+    for (const [key, expiry] of pendingLinks) {
+      if (expiry <= now) pendingLinks.delete(key);
+    }
+    const token = newSecret();
+    pendingLinks.set(sha256(token), now + ttl);
+    return `${origin}/#t=${token}`;
+  };
 
   const bearer = (req) => /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(req.headers.authorization ?? '')?.[1] ?? null;
 
@@ -265,7 +345,8 @@ export async function startBridge(session, { assetsDir }) {
     const token = bearer(req);
     if (!token) throw new HttpError(401, 'no-session', 'Viewer session required.');
     if (secretEquals(token, agentToken)) throw new HttpError(403, 'wrong-role', 'Agent credentials cannot use viewer endpoints.');
-    for (const [known, viewer] of viewers) if (secretEquals(token, known)) return viewer;
+    const viewer = viewers.get(sha256(token));
+    if (viewer) return viewer;
     throw new HttpError(401, 'session-expired', 'Viewer session is missing or expired.');
   };
 
@@ -273,10 +354,9 @@ export async function startBridge(session, { assetsDir }) {
     const token = bearer(req);
     if (!token) throw new HttpError(401, 'no-session', 'Agent credential required.');
     if (!secretEquals(token, agentToken)) {
-      for (const known of viewers.keys()) if (secretEquals(token, known)) throw new HttpError(403, 'wrong-role', 'Viewer credentials cannot use agent endpoints.');
+      if (viewers.has(sha256(token))) throw new HttpError(403, 'wrong-role', 'Viewer credentials cannot use agent endpoints.');
       throw new HttpError(401, 'session-expired', 'Agent credential is invalid.');
     }
-    session.touchAgent();
   };
 
   const routes = async (req, res, url) => {
@@ -304,14 +384,40 @@ export async function startBridge(session, { assetsDir }) {
 
       if (method === 'POST' && pathname === '/api/session') {
         const body = validate(await readJson(req, SMALL_BODY), { token: 'token' });
-        if (bootstrap.used || !secretEquals(body.token, bootstrap.token)) throw new HttpError(401, 'session-expired', 'This viewer link was already used. Ask the agent for the session status.');
-        bootstrap.used = true;
+        const key = sha256(body.token);
+        const expiry = pendingLinks.get(key);
+        pendingLinks.delete(key);
+        if (expiry === undefined || expiry <= Date.now()) throw new HttpError(401, 'session-expired', 'This viewer link expired or was already used. Ask the invoking agent to reopen the viewer.');
         const token = newSecret();
-        viewers.set(token, { id: newId(), createdAt: Date.now() });
+        viewers.set(sha256(token), { id: newId() });
         return send(res, 200, { viewerToken: token, locale: session.config.locale });
       }
       const viewer = viewerFor(req);
-      if (method === 'GET' && pathname === '/api/state') return send(res, 200, session.getState(Number(url.searchParams.get('after') ?? -1)));
+      if (method === 'GET' && pathname === '/api/state') {
+        const after = Number(url.searchParams.get('after') ?? -1);
+        const rawWait = url.searchParams.get('waitMs') ?? '0';
+        const waitMs = Number(rawWait);
+        if (!/^\d+$/.test(rawWait) || waitMs > 1000) throw new HttpError(400, 'invalid-field', 'waitMs must be an integer between 0 and 1000.');
+        // Only scheduled reads wait. Initial loads and refreshes after a click stay immediate.
+        if (waitMs) {
+          const tab = new AbortController();
+          const disconnect = () => tab.abort();
+          res.once('close', disconnect);
+          try {
+            await session.waitForStateChange(after, waitMs, tab.signal);
+          } finally {
+            res.off('close', disconnect);
+          }
+          if (res.destroyed) return;
+        }
+        return send(res, 200, { ...session.getState(after), stateWait: true });
+      }
+      if (method === 'GET' && pathname === '/api/permissions') {
+        const query = Object.fromEntries(url.searchParams);
+        if (!/^\d+$/.test(query.revision ?? '')) throw new HttpError(400, 'invalid-field', 'Invalid revision.');
+        query.revision = Number(query.revision);
+        return send(res, 200, await session.filePermissions(validate(query, { scanId: 'uuid', revision: 'int', candidateId: 'uuid' })));
+      }
       if (method === 'GET' && pathname === '/api/tree') {
         const parentId = url.searchParams.get('parentId');
         if (parentId && !UUID_RE.test(parentId)) throw new HttpError(400, 'invalid-field', 'Invalid parentId.');
@@ -328,13 +434,35 @@ export async function startBridge(session, { assetsDir }) {
           return send(res, 200, session.touchViewer());
         case '/api/resume':
           validate(body, {});
-          return send(res, 200, session.resume());
+          return send(res, 200, { ...session.reconnect(), resumed: true });
+        case '/api/reconnect':
+          validate(body, {});
+          return send(res, 200, session.reconnect());
+        case '/api/chat-context': {
+          const update = validate(body, { scanId: 'uuid', revision: 'int', action: ['add', 'remove', 'clear'], candidateId: 'uuid' }, ['scanId', 'revision', 'action']);
+          if (update.action !== 'clear' && !update.candidateId) throw new HttpError(400, 'invalid-field', 'An item ID is required.');
+          return send(res, 200, await session.editChatContext(update));
+        }
         case '/api/chat':
-          return send(res, 201, await session.postChat(validate(body, { scanId: 'uuid', candidateIds: 'uuids', text: 'text' })));
+          return send(res, 201, await session.postChat(validate(body, { scanId: 'uuid', revision: 'int', candidateIds: 'uuids', text: 'text', inventoryId: 'uuid', worktreeIndexes: 'worktreeIndexes', questionId: 'uuid', requestId: 'uuid' }, ['scanId', 'candidateIds', 'text'])));
+        case '/api/chat-choice':
+          return send(res, 201, await session.postChat(validate(body, { scanId: 'uuid', revision: 'int', questionId: 'uuid', optionIndex: 'int', requestId: 'uuid' }, ['scanId', 'revision', 'questionId', 'optionIndex'])));
         case '/api/selection':
           return send(res, 200, session.setSelection(validate(body, { scanId: 'uuid', revision: 'int', candidateIds: 'uuids', selected: 'bool' })));
-        case '/api/decisions':
-          return send(res, 200, await session.decide(validate(body, { candidateId: 'uuid', revision: 'int', choice: ['keep', 'trash', 'investigate'] })));
+        case '/api/stage-trash':
+          return send(res, 200, await session.stageMapTrash(validate(body, { scanId: 'uuid', revision: 'int', candidateId: 'uuid' })));
+        case '/api/decisions': {
+          const choice = validate(body, { candidateId: 'uuid', revision: 'int', choice: ['keep', 'trash', 'investigate'] });
+          const ifDecision = url.searchParams.get('ifDecision');
+          if (ifDecision !== null && !['none', 'keep', 'trash', 'investigate'].includes(ifDecision)) throw new HttpError(400, 'invalid-field', 'Unknown previous folder decision.');
+          return send(res, 200, await session.decide(choice, ifDecision));
+        }
+        case '/api/tool-storage':
+          return send(res, 200, await session.inspectTools(validate(body, { scanId: 'uuid', revision: 'int' })));
+        case '/api/worktree-review':
+          return send(res, 200, await session.reviewWorktrees(validate(body, { scanId: 'uuid', revision: 'int', inventoryId: 'uuid', worktreeReviewVersion: 'int', decisions: 'worktreeDecisions' })));
+        case '/api/tool-plans':
+          return send(res, 201, await session.createToolPlan(validate(body, { scanId: 'uuid', revision: 'int', inventoryId: 'uuid', indexes: 'indexes', candidateIds: 'uuids' }, ['scanId', 'revision', 'inventoryId', 'indexes']), viewer));
         case '/api/plans':
           return send(res, 201, await session.createPlan(validate(body, { scanId: 'uuid', revision: 'int', candidateIds: 'uuids' }), viewer));
         case '/api/restores':
@@ -342,11 +470,9 @@ export async function startBridge(session, { assetsDir }) {
         case '/api/rescan':
           return send(res, 202, await session.rescan(validate(body, { scanId: 'uuid' })));
         case '/api/export':
-          validate(body, {});
-          return send(res, 201, await session.exportSnapshot());
+          return send(res, 201, await session.exportSnapshot(validate(body, { download: 'bool' }, [])));
         case '/api/end':
-          validate(body, {});
-          return send(res, 200, await session.end());
+          return send(res, 200, await session.end(validate(body, { download: 'bool' }, [])));
         default:
           throw new HttpError(404, 'not-found', 'Not found.');
       }
@@ -356,11 +482,23 @@ export async function startBridge(session, { assetsDir }) {
       // Agent role: never reachable from a browser page.
       if (req.headers.origin !== undefined || req.headers['sec-fetch-site'] || req.headers['sec-fetch-dest']) throw new HttpError(403, 'bad-origin', 'Browser requests cannot use agent endpoints.');
       requireAgent(req);
+      if (method === 'POST' && pathname === '/agent/viewer-link') {
+        validate(await readJson(req, SMALL_BODY), {});
+        if (session.ended || session.stopping) throw new HttpError(409, 'session-ended', 'This session has ended.');
+        // Issuing a link leaves the session's agent lease alone.
+        return send(res, 201, { viewerUrl: issueViewerLink() });
+      }
+      session.touchAgent();
       if (method === 'GET' && pathname === '/agent/next') {
         const timeout = Math.min(Math.max(Number(url.searchParams.get('timeout') ?? 25) || 25, 1), 300);
-        return send(res, 200, await session.nextEvent(timeout * 1000));
+        const consumer = new AbortController();
+        res.once('close', () => consumer.abort());
+        const event = await session.nextEvent(timeout * 1000, consumer.signal, { waitResume: url.searchParams.get('waitResume') === '1' });
+        if (!consumer.signal.aborted && !res.destroyed) return send(res, 200, event);
+        return;
       }
       if (method === 'GET' && pathname === '/agent/status') return send(res, 200, session.agentSummary());
+      if (method === 'GET' && pathname === '/agent/tool-storage') return send(res, 200, await session.inspectTools({ scanId: session.scanId, revision: session.revision }, false));
       if (method === 'GET' && pathname === '/agent/candidates') {
         if (!url.searchParams.has('revision')) throw new HttpError(400, 'invalid-field', 'revision is required.');
         return send(res, 200, session.candidatePage({ revision: Number(url.searchParams.get('revision')), kind: url.searchParams.get('kind') ?? 'candidates', cursor: Number(url.searchParams.get('cursor') ?? 0), limit: Number(url.searchParams.get('limit') ?? 20) }));
@@ -376,11 +514,16 @@ export async function startBridge(session, { assetsDir }) {
         case '/agent/resume':
           validate(body, {});
           return send(res, 200, session.resume());
+        case '/agent/host-chat':
+          return send(res, 200, session.hostChat(validate(body, { scanId: 'uuid', revision: 'int', messageId: 'uuid', text: 'text', candidateIds: 'uuids', questionId: 'uuid' }, ['scanId', 'revision', 'messageId', 'text'])));
+        case '/agent/worktree-review':
+          return send(res, 200, await session.reviewWorktrees(validate(body, { scanId: 'uuid', revision: 'int', decisions: 'worktreeDecisions' })));
         case '/agent/heartbeat':
-          validate(body, {});
-          return send(res, 200, session.heartbeat());
+          return send(res, 200, session.heartbeat(validate(body, { passive: 'bool' }, [])));
+        case '/agent/progress':
+          return send(res, 200, session.publishChatProgress(validate(body, { messageId: 'uuid', revision: 'int', text: 'longText', updateId: 'uuid', streamId: 'streamId', sequence: 'int', delivery: 'int' }, ['messageId', 'revision'])));
         case '/agent/responses':
-          return send(res, 200, await session.respond(validate(body, { messageId: 'uuid', revision: 'int', text: 'longText', candidateIds: 'uuids' }, ['messageId', 'revision', 'text'])));
+          return send(res, 200, await session.respond(validate(body, { messageId: 'uuid', revision: 'int', text: 'longText', candidateIds: 'uuids', expectsReply: 'bool', replyOptions: 'replyOptions' }, ['messageId', 'revision', 'text'])));
         case '/agent/stop':
           validate(body, {});
           return send(res, 200, await session.stop());
@@ -413,5 +556,5 @@ export async function startBridge(session, { assetsDir }) {
   });
   port = server.address().port;
   origin = `http://127.0.0.1:${port}`;
-  return { server, port, origin, agentToken, viewerUrl: `${origin}/#t=${bootstrap.token}` };
+  return { server, port, origin, agentToken, viewerUrl: issueViewerLink(Infinity) };
 }

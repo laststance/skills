@@ -1,6 +1,6 @@
 # Host compatibility
 
-disk-map needs the **same agent that invoked the skill** to keep running local commands on the Mac being inspected: `start` once, then `next` / `assess` / `respond` / `heartbeat` in a loop, then `stop`. It never starts a replacement agent and never edits host settings. If a host blocks a step, follow the host's normal approval flow or stop and tell the user.
+disk-map needs the **same agent that invoked the skill** to keep running local commands on the Mac being inspected. Run `start` once, use `next`, `assess`, `progress`, `respond`, and `heartbeat` in the loop, then run `stop`. Follow the host's existing approval flow.
 
 Common requirements on every host:
 
@@ -9,7 +9,23 @@ Common requirements on every host:
 - Writing the reply/assessment JSON files and reading `~/Library/Application Support/disk-map/` must be allowed.
 - Cleanup moves into `~/.Trash`. Some macOS privacy settings (Full Disk Access for the terminal/host app) are needed for this; without them the move fails closed and is reported as `failed`. Do not change privacy settings for the user.
 - `next` defaults to 25 seconds and accepts up to 300; keep the wait below the host's per-command limit. An optional `watch` process maintains connectivity between turns and exits when the session pauses or ends.
-- `next` exit 6 is a normal inactivity pause: stop polling, report the saved snapshot, and wait for the user's resume request. Run `resume` then `next`; never create a replacement model process. An explicit finish request in the host chat goes directly to `stop`.
+- Use `next --wait-resume` to remain available across a browser pause. A one-shot reader may see exit 6. The viewer can resume this run and invalidate old plans in place. An explicit finish request in the host chat goes directly to `stop`.
+
+## Browser continuity
+
+Use `start --browser-relay` when opening a consultation in the browser. In a local Codex chat the runtime pins the invoking thread UUID and looks for the installed CLI’s `queue --resume` command. A viewer action can call the same chat, including after the previous agent turn has finished. The normal CLI may start its local queue service. When a turn is already running, Codex can queue the notification for its owner. The connection menu distinguishes a reachable local map, a pending notification and an actual event consumer. It also exposes reconnection and session resume.
+
+On hosts without this queue command, keep a `next --wait-resume` reader in the invoking chat. The viewer reports that on-demand calling is unavailable on that host. A stopped runtime or a shut-down host can only respond after it is running again.
+
+### Public progress from the invoking agent
+
+Use `progress` whenever the agent has a public update during an investigation. The same agent finishes the reply with `respond`. This is the service-loop path for all hosts.
+
+For Codex, the runtime also attempts to join the exact invoking thread when its existing shared App Server lists that thread and confirms the active turn after a disk-map claim. It requests turn metadata with item contents omitted. While that turn handles the same message, the runtime accepts assistant items with a public phase and streams their text as it arrives. Moderated items, async delivery, other threads, tool output, and reasoning stay out of the viewer. The subscription closes on final publication, an ownership change, or a connection loss. [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+On 2026-11-18, the shared local App Server on this Mac answered the metadata check and reported the invoking Codex Desktop thread as `notLoaded`. The runtime used the explicit `progress` and `respond` path in a local viewer fixture. Node 22.23.5 and 24.22.3 also passed a disposable Unix WebSocket fixture that delivered public deltas before a final response. Automatic native streaming for the Desktop thread remains unverified.
+
+Interactive Claude Code uses the explicit `progress` subcommand. The documented Stop hook provides the completed response. Token deltas from the Agent SDK are scoped to a session the SDK runs. [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Claude Agent SDK streaming](https://code.claude.com/docs/en/agent-sdk/streaming-output)
 
 ## Hosts
 
@@ -29,7 +45,7 @@ A host passes only with a live round trip: the viewer posts a question about a f
 | ID | Host | Version | Evidence | Result |
 |---|---|---|---|---|
 | H3 | Claude Code | 2.1.300 | 2026-10-18 on the reference Mac (macOS 26.7.1, Node 24.22.0): disposable fixture; this Claude Code session ran `start`, `next` (received `scan-complete`), `assess` (`.next` → safe/selected, recording → review), then `next` received the viewer chat message with the `.next` candidate context, the session wrote the reply and ran `respond`; the reply appeared in the viewer chat (checked with browser automation) | **Pass** |
-| H1 | Codex Desktop | — | Not run | **Unverified** — needs a local Codex Desktop task on a Mac with this skill installed |
+| H1 | Codex Desktop | ChatGPT 26.1111.21308, bundled Codex CLI 0.169.0-alpha.11.1 | 2026-11-18 on macOS. The fixture viewer sent a folder question while the original chat was busy and had no event reader. Its queued notification reached that chat after the active turn. The agent received it with `next`, verified the folder with `candidates` and replied with `respond`. Playwright observed the answer once in the original tab, downloaded the HTML report and ended the fixture session. | **Pass** |
 | H2 | Codex CLI | — | Not run | **Unverified** — needs an interactive `codex` session that invokes the skill and services `next` |
 | H4 | Devin CLI | — | Not run (CLI present; `devin skills paths` lists `.agents/skills`) | **Unverified** — needs a local-mode Devin session |
 | H5 | Cursor | — | Not run | **Unverified** — needs Cursor Agent (local) with terminal tools |

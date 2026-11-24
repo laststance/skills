@@ -4,12 +4,15 @@
 import { randomUUID, createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { isVmBundleFile } from './review-targets.mjs';
 
 export const FLAG = {
   PROTECTED_MARK: 1, // the node itself is a protected marker (Cookies, Keychains, ...)
   REPO_ROOT: 2, // contains `.git` (repository or worktree root)
   HAS_PROTECTED_DESC: 4, // the node or a descendant contains protected state
   HAS_BOUNDARY_DESC: 8, // a mount point or depth limit lies inside
+  GIT_FILE_ROOT: 32, // a regular .git file may refer to a linked checkout or submodule
+  HAS_GIT_FILE: 64, // a .git file was observed at or under this folder
   HAS_VM_DESC: 16, // VM contents stay protected even in managed stores or app residue
 };
 
@@ -44,6 +47,20 @@ export function protectedNameReason(name) {
   if (/\.(photoslibrary|musiclibrary|tvlibrary)$/i.test(name)) return 'Protected: library database.';
   if (name === '.git') return 'Protected: repository metadata.';
   return null;
+}
+
+/**
+ * Check private data markers when the user requests Trash without a recipe.
+ * The generic map policy and its live directory check share these rules.
+ *
+ * @example
+ * mapTrashNameReason('.env.local'); // 'Protected: private environment configuration.'
+ */
+export function mapTrashNameReason(name) {
+  if (/^\.env(?:$|\.)/.test(name) && !/\.(?:example|sample|template)$/.test(name)) return 'Protected: private environment configuration.';
+  if (/^(?:\.?(?:netrc|npmrc|pypirc)|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)|(?:credentials|secrets)\.json)$/i.test(name) ||
+      /\.(?:pem|p12|pfx|kdbx)$/i.test(name)) return 'Protected: credentials.';
+  return protectedNameReason(name);
 }
 
 /**
@@ -310,6 +327,10 @@ export function createScan({
     if (isVmName(name)) markUp(parent, FLAG.HAS_VM_DESC);
     if (name === '.git') {
       tree.nodes[parent].flags |= FLAG.REPO_ROOT;
+      if (stat.isFile()) {
+        tree.nodes[parent].flags |= FLAG.GIT_FILE_ROOT;
+        markUp(parent, FLAG.HAS_GIT_FILE);
+      }
       markUp(parent, FLAG.HAS_PROTECTED_DESC, path.join(tree.realPathOf(parent), name));
     }
     if (stat.isSymbolicLink()) {
@@ -479,33 +500,58 @@ export function createScan({
  * The root contributes only device/inode/kind: renaming it changes its ctime.
  * Never follows symlinks and never reads file contents.
  *
- * @returns `{ digest, entries, protectedFound, boundaryFound }`.
+ * A blocked worktree or map Trash snapshot includes the first protected relative path and its reason.
+ * Only a caller-provided worktree dependency verifier may exempt a proven vendor payload.
+ *
+ * @returns `{ digest, entries, protectedFound, boundaryFound, protectedPath?, protectedReason? }`.
  * @example
  * const before = await subtreeDigest('/tmp/fixture/.next');
  */
-export async function subtreeDigest(root, { maxEntries = 500_000 } = {}) {
+export async function subtreeDigest(root, { maxEntries = 500_000, lumeBundle = false, worktree = false, mapTrash = false, verifyWorktreeDependency } = {}) {
   const hash = createHash('sha256');
   const rootStat = await fsp.lstat(root, { bigint: true });
   hash.update(`.\0${rootStat.isDirectory() ? 'd' : 'f'}\0${rootStat.dev}\0${rootStat.ino}\n`);
   let entries = 0;
   let protectedFound = false;
   let boundaryFound = false;
+  if (lumeBundle && !rootStat.isDirectory()) protectedFound = true;
   if (rootStat.isDirectory()) {
     const stack = [''];
     while (stack.length) {
       const rel = stack.pop();
       const names = (await fsp.readdir(path.join(root, rel))).sort();
-      for (const name of names) {
-        const childRel = rel ? `${rel}/${name}` : name;
-        const stat = await fsp.lstat(path.join(root, childRel), { bigint: true });
-        entries += 1;
-        if (entries > maxEntries) throw Object.assign(new Error('Subtree too large to verify'), { code: 'E2BIG' });
-        if (isProtectedName(name) || name === '.git') protectedFound = true;
-        const kind = stat.isSymbolicLink() ? 'l' : stat.isDirectory() ? 'd' : stat.isFile() ? 'f' : 'o';
-        hash.update(`${childRel}\0${kind}\0${stat.dev}\0${stat.ino}\0${stat.size}\0${stat.mtimeNs}\0${stat.ctimeNs}\n`);
-        if (kind === 'd') {
+      // Only a recognized complete VM bundle can use the bundle-level Trash workflow.
+      if (lumeBundle && (!names.includes('disk.img') || !names.includes('config.json'))) protectedFound = true;
+      if (entries + names.length > maxEntries) throw Object.assign(new Error('Subtree too large to verify'), { code: 'E2BIG' });
+      // Batch metadata calls while retaining sorted hash input and bounded I/O.
+      for (let offset = 0; offset < names.length; offset += 64) {
+        const batch = names.slice(offset, offset + 64);
+        const stats = await Promise.all(batch.map(name => fsp.lstat(path.join(root, rel, name), { bigint: true })));
+        for (const [index, name] of batch.entries()) {
+          const childRel = rel ? `${rel}/${name}` : name;
+          const stat = stats[index];
+          entries += 1;
+          const kind = stat.isSymbolicLink() ? 'l' : stat.isDirectory() ? 'd' : stat.isFile() ? 'f' : 'o';
           if (stat.dev !== rootStat.dev) boundaryFound = true;
-          else stack.push(childRel);
+          if (worktree || mapTrash) {
+            // The root Git registration file is expected. Nested Git state and credentials protect the containing checkout.
+            let protectedReason = mapTrash ? mapTrashNameReason(name) : protectedNameReason(name);
+            if (worktree && childRel === '.git' && kind === 'f') protectedReason = null;
+            if (stat.uid !== rootStat.uid) protectedReason = 'Protected: owned by a different user.';
+            else if (kind === 'o') protectedReason = 'Protected: special filesystem entry.';
+            else if (mapTrash && kind === 'l') protectedReason = 'Symbolic links are never followed or cleaned.';
+            else if (mapTrash && kind === 'f' && stat.nlink > 1n) protectedReason = 'Protected: hard-linked file.';
+            else if (worktree && /^\.env(?:$|\.)/.test(name) && !/\.(?:example|sample|template)$/.test(name)) protectedReason = 'Protected: private environment configuration.';
+            else if (worktree && protectedReason && !boundaryFound && await verifyWorktreeDependency?.(root, childRel, stat)) protectedReason = null;
+            if (protectedReason || boundaryFound) return { digest: null, entries, protectedFound: Boolean(protectedReason), boundaryFound,
+              protectedPath: childRel, protectedReason: protectedReason ?? 'Protected: another volume.' };
+          } else if (lumeBundle) {
+            if (!isVmBundleFile(childRel, stat, rootStat.uid)) return { digest: null, entries, protectedFound: true, boundaryFound };
+          } else if (isProtectedName(name)) {
+            protectedFound = true;
+          }
+          hash.update(`${childRel}\0${kind}\0${stat.dev}\0${stat.ino}\0${stat.size}\0${stat.mtimeNs}\0${stat.ctimeNs}\n`);
+          if (kind === 'd' && stat.dev === rootStat.dev) stack.push(childRel);
         }
       }
     }

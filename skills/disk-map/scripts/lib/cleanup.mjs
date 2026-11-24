@@ -2,8 +2,9 @@
 // staged removal, fixed CLI recipes, Trash moves, restore and the journal.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { reviewTargetKind } from './review-targets.mjs';
 import { findEnclosingRepository, subtreeDigest } from './scanner.mjs';
-import { protectionReason } from './policy.mjs';
+import { mapTrashReason, protectionReason } from './policy.mjs';
 import { buildCommand, checkRecipe, parseCliReport } from './recipes.mjs';
 import { SCHEMA_VERSION, appendJsonl, canonicalJson, identityMismatch, identityOf, newId, newSecret, readJsonl, runFixed, secretEquals, sha256 } from './util.mjs';
 
@@ -56,7 +57,11 @@ const exists = async (target) => fsp.lstat(target).then(() => true, (error) => (
  */
 function currentPlanProblem(entry, env) {
   if (env.planIsCurrent?.() === false) return 'The confirmed plan changed.';
-  return protectionReason({ path: entry.path, kind: entry.identity.kind === 'directory' ? 'dir' : entry.identity.kind, flags: 0, repoRoot: entry.repoRoot }, env.policy);
+  if (entry.mapTrash) return mapTrashReason({
+    path: entry.path, kind: entry.identity.kind === 'directory' ? 'dir' : entry.identity.kind,
+    complete: true, identity: entry.identity, repoRoot: entry.repoRoot,
+  }, env.policy);
+  return protectionReason({ path: entry.path, kind: entry.identity.kind === 'directory' ? 'dir' : entry.identity.kind, flags: 0, repoRoot: entry.repoRoot, reviewVerified: entry.operation === 'trash' && entry.recipe === 'trash' }, env.policy);
 }
 
 /**
@@ -85,13 +90,16 @@ export async function recheckTarget(entry, env) {
   const changed = identityMismatch(entry.identity, identityOf(stat));
   if (changed) return `The target changed since review (${changed}).`;
   if (Number(stat.uid) !== env.uid) return 'The target is not owned by you.';
+  if (entry.mapTrash && stat.isFile() && stat.nlink > 1n) return 'Protected: hard-linked file.';
   const repoRoot = await findEnclosingRepository(entry.path);
   if (repoRoot !== entry.repoRoot) return 'The enclosing repository changed since review.';
   const protection = currentPlanProblem(entry, env);
   if (protection) return protection;
   if (entry.subtreeDigest) {
-    const digest = await subtreeDigest(entry.path);
-    if (digest.protectedFound) return 'A protected item now exists inside.';
+    const candidate = { path: entry.path, kind: entry.identity.kind === 'directory' ? 'dir' : entry.identity.kind, repoRoot: entry.repoRoot };
+    const lumeBundle = entry.operation === 'trash' && entry.recipe === 'trash' && reviewTargetKind(candidate, env.policy.home) === 'lume-vm';
+    const digest = await subtreeDigest(entry.path, { lumeBundle, mapTrash: entry.mapTrash });
+    if (digest.protectedFound) return digest.protectedReason ?? 'A protected item now exists inside.';
     if (digest.boundaryFound) return 'Another volume is mounted inside.';
     if (digest.digest !== entry.subtreeDigest) return 'Contents changed since review.';
   }
@@ -123,7 +131,7 @@ export async function executeEntry(entry, env) {
   const wrapper = entry.operation === 'trash' ? path.join(env.trashDir, `disk-map-${operationId}`) : null;
   await appendJsonl(env.journalFile, { schemaVersion: SCHEMA_VERSION, type: 'intent', operationId, planId: entry.planId, candidateId: entry.candidateId, path: entry.path, recipe: entry.recipe, operation: entry.operation, identity: entry.identity, trashWrapper: wrapper, startedAt });
   try {
-    Object.assign(outcome, await perform(entry, env, operationId, wrapper));
+    Object.assign(outcome, entry.tool ? await env.executeTool(entry) : await perform(entry, env, operationId, wrapper));
   } catch (error) {
     Object.assign(outcome, { status: 'failed', reason: `Unexpected error (${error.code ?? error.message}). Nothing further was attempted.` });
   }
@@ -136,7 +144,7 @@ async function perform(entry, env, operationId, wrapper) {
   const ops = { rename: fsp.rename, ...env.fsOps };
   const recheck = await recheckTarget(entry, env);
   if (recheck) return { status: 'skipped', reason: recheck };
-  const readiness = await checkRecipe(entry.recipe, { path: entry.path, kind: entry.identity.kind === 'directory' ? 'dir' : entry.identity.kind, repoRoot: entry.repoRoot }, env.recipeCtx);
+  const readiness = await checkRecipe(entry.recipe, { path: entry.path, kind: entry.identity.kind === 'directory' ? 'dir' : entry.identity.kind, repoRoot: entry.repoRoot, mapTrash: entry.mapTrash }, env.recipeCtx);
   if (!readiness.ok) return { status: 'skipped', reason: readiness.reason };
   const changed = currentPlanProblem(entry, env);
   if (changed) return { status: 'skipped', reason: changed };
@@ -206,7 +214,9 @@ async function moveToTrash(entry, env, ops, wrapper) {
     return { status: 'failed', reason: `Could not create a Trash folder (${error.code}). Nothing was moved.` };
   }
   const destination = path.join(wrapper, path.basename(entry.path));
-  const changed = currentPlanProblem(entry, env);
+  // The open-file probe can take long enough for the reviewed contents to change.
+  const rechecked = entry.mapTrash ? await recheckTarget(entry, env).catch(() => 'Contents could not be rechecked.') : null;
+  const changed = rechecked ?? currentPlanProblem(entry, env);
   if (changed) {
     await fsp.rmdir(wrapper).catch(() => {});
     return { status: 'skipped', reason: changed };
