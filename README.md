@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-27-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-28-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -47,6 +47,7 @@ Install a specific skill:
 
 ```bash
 npx skills add laststance/skills --skill chrome-clean-install
+npx skills add laststance/skills --skill clean-my-mac
 npx skills add laststance/skills --skill code-step-tour
 npx skills add laststance/skills --skill code-trace
 npx skills add laststance/skills --skill codebase-litter-audit
@@ -80,6 +81,7 @@ npx skills add laststance/skills --skill visual-lint
 | Skill | Description | Dependencies |
 |-------|-------------|--------------|
 | [chrome-clean-install](skills/chrome-clean-install/) | Refresh Chromium-based browsers by backing up profile/cache data, guiding a clean reinstall, and restoring bookmarks only. Handles Chrome, Chrome Canary, Edge, Brave, Arc, Dia, and custom Chromium browser paths. | [Node.js](https://nodejs.org/) **(required)** |
+| [clean-my-mac](skills/clean-my-mac/) | Reverse-engineered CleanMyMac/Mole-style macOS cleanup with scan-first JSON reports, recoverable Trash moves, AI clutter scanning, large-file/duplicate/similar-image inventory, Flush DNS Cache, and bounded purgeable-space maintenance. Manual-review rows are never auto-deleted. | macOS **(required)**, [Node.js](https://nodejs.org/) **(required)** |
 | [code-step-tour](skills/code-step-tour/) | Step-through sequence of a real code path: file tree on the left, one arrow per click, and the functions or callbacks on that step. For React, also shows the hook caller, the component hierarchy, and the Props or Context path. | [Node.js](https://nodejs.org/) **(required)** |
 | [code-trace](skills/code-trace/) | Interactive code execution path tracer. Explains how code flows from entry point to output with step-by-step navigation. | — |
 | [codebase-litter-audit](skills/codebase-litter-audit/) | Audit repositories for half-finished features, stale TODOs, no-op handlers, visible UI wired to stubs, disabled tests, stale docs, placeholder assets, suppressions, and other codebase litter that dead-code tools miss. | — |
@@ -113,6 +115,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 
 ```
 /chrome-clean-install Chrome Canary # Clean-refresh a Chromium browser profile/cache
+/clean-my-mac scan ~/Downloads      # Scan junk, AI clutter, duplicates, and large files safely
 /code-step-tour checkout submit     # Step through a call path, including React props and context
 /code-trace                         # Trace code execution paths
 /codebase-litter-audit              # Find half-finished codebase litter
