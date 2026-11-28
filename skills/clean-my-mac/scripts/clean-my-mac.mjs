@@ -1290,10 +1290,12 @@ function usage() {
   return `clean-my-mac — reverse-engineered macOS cleanup scanner
 
 Usage:
-  node scripts/clean-my-mac.mjs scan [--categories all|system-junk,ai-clutter,...] [--root ~/] [--output report.json] [--human]
+  node scripts/clean-my-mac.mjs scan [path] [--categories all|system-junk,ai-clutter,...] [--root ~/] [--output report.json] [--human]
   node scripts/clean-my-mac.mjs clean --report report.json [--yes] [--include-manual] [--include-trash] [--categories system-junk,ai-clutter]
   node scripts/clean-my-mac.mjs maintenance flush-dns [--yes]
   node scripts/clean-my-mac.mjs maintenance purgeable [--yes] [--max-write-mib 256]
+
+  The scan path may be passed positionally or as --root. flush-dns/purgeable also work as bare commands.
 
 Defaults:
   scan is read-only. clean without --yes is a dry run. Without --include-manual only preselected caches/logs/temp files are selected.
@@ -1304,19 +1306,37 @@ Defaults:
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const command = args._.shift();
+  let command = args._.shift();
   try {
     if (!command || command === 'help' || boolOption(args.help)) {
       console.log(usage());
       return;
     }
+    // Bare maintenance kinds mirror the slash-command argument hint (`flush-dns` / `purgeable`).
+    if (command === 'flush-dns' || command === 'purgeable') {
+      args._ = [command, ...args._];
+      command = 'maintenance';
+    }
     if (command === 'scan') {
+      // A positional path mirrors the `[path]` argument hint; it must agree with --root when both are given.
+      const [positionalRoot, ...extra] = args._;
+      if (extra.length) throw new Error(`unexpected scan arguments: ${extra.join(' ')}`);
+      if (positionalRoot) {
+        if (args.root && resolvePath(args.root) !== resolvePath(positionalRoot)) {
+          throw new Error('conflicting scan roots: pass either a positional path or --root, not both');
+        }
+        args.root = args.root || positionalRoot;
+      }
+      if (args.root && !(await exists(resolvePath(args.root)))) {
+        throw new Error(`scan root does not exist: ${resolvePath(args.root)}`);
+      }
       const report = await makeReport(args);
       if (boolOption(args.human)) printHumanReport(report);
       await writeJsonOutput(report, args.output || args.out);
       return;
     }
     if (command === 'clean') {
+      if (args._.length) throw new Error(`unexpected clean arguments: ${args._.join(' ')}`);
       const result = await cleanReport(args);
       await writeJsonOutput(result, args.output || args.out);
       return;

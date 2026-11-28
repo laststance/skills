@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -252,4 +252,90 @@ test('scan groups visually similar images without marking them for deletion', (t
   assert.ok([first, second].includes(similar.path));
   assert.ok([first, second].includes(similar.similarTo));
   assert.notEqual(similar.path, similar.similarTo);
+});
+
+function runCliExpectingFailure(fixture, args) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd: path.resolve(import.meta.dirname, '..'),
+    env: envFor(fixture),
+    encoding: 'utf8'
+  });
+}
+
+test('scan accepts a positional path as the scan root', (t) => {
+  // Arrange
+  const fixture = makeFixture(t);
+  const reportPath = path.join(fixture.fixture, 'positional-report.json');
+
+  // Act
+  runCli(fixture, [
+    'scan', fixture.documents,
+    '--categories', 'large-files',
+    '--min-large-mb', '0.01',
+    '--output', reportPath
+  ]);
+  const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+
+  // Assert
+  assert.equal(report.root, fixture.documents);
+  assert.ok(report.items.some((item) => item.path === path.join(fixture.documents, 'large-video.mov')));
+});
+
+test('scan rejects a positional path that disagrees with --root', (t) => {
+  // Arrange
+  const fixture = makeFixture(t);
+
+  // Act
+  const result = runCliExpectingFailure(fixture, [
+    'scan', fixture.documents,
+    '--root', fixture.home,
+    '--categories', 'large-files'
+  ]);
+
+  // Assert
+  assert.equal(result.status, 64);
+  assert.match(result.stderr, /conflicting scan roots/);
+});
+
+test('scan rejects a root that does not exist', (t) => {
+  // Arrange
+  const fixture = makeFixture(t);
+
+  // Act
+  const result = runCliExpectingFailure(fixture, [
+    'scan', path.join(fixture.fixture, 'missing-directory'),
+    '--categories', 'large-files'
+  ]);
+
+  // Assert
+  assert.equal(result.status, 64);
+  assert.match(result.stderr, /scan root does not exist/);
+});
+
+test('scan rejects extra positional arguments instead of ignoring them', (t) => {
+  // Arrange
+  const fixture = makeFixture(t);
+
+  // Act
+  const result = runCliExpectingFailure(fixture, [
+    'scan', fixture.documents, fixture.home,
+    '--categories', 'large-files'
+  ]);
+
+  // Assert
+  assert.equal(result.status, 64);
+  assert.match(result.stderr, /unexpected scan arguments/);
+});
+
+test('bare flush-dns behaves like the maintenance dry-run', (t) => {
+  // Arrange
+  const fixture = makeFixture(t);
+
+  // Act
+  const output = runCli(fixture, ['flush-dns']);
+  const result = JSON.parse(output);
+
+  // Assert
+  assert.equal(result.kind, 'flush-dns');
+  assert.equal(result.dryRun, true);
 });
