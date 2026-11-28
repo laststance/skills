@@ -339,3 +339,38 @@ test('bare flush-dns behaves like the maintenance dry-run', (t) => {
   assert.equal(result.kind, 'flush-dns');
   assert.equal(result.dryRun, true);
 });
+
+test('clean skips rows nested inside a selected directory instead of failing', (t) => {
+  // Arrange: a generated-output directory whose large file is also inventoried as a separate row.
+  const fixture = makeFixture(t);
+  const projectBuild = path.join(fixture.documents, 'project', 'build');
+  fs.mkdirSync(projectBuild, { recursive: true });
+  const nestedFile = path.join(projectBuild, 'big-output.bin');
+  fs.writeFileSync(nestedFile, Buffer.alloc(24 * 1024, 'y'));
+  const reportPath = path.join(fixture.fixture, 'nested-report.json');
+  runCli(fixture, [
+    'scan',
+    '--categories', 'mole-clean,large-files',
+    '--root', fixture.documents,
+    '--min-large-mb', '0.01',
+    '--output', reportPath
+  ]);
+  const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+  assert.ok(report.items.some((item) => item.path === projectBuild), 'expected a project-output row for the build directory');
+  assert.ok(report.items.some((item) => item.path === nestedFile), 'expected a large-file row for the nested file');
+
+  // Act
+  const cleanOutput = path.join(fixture.fixture, 'nested-clean.json');
+  runCli(fixture, ['clean', '--report', reportPath, '--yes', '--include-manual', '--categories', 'mole-clean,large-files', '--output', cleanOutput]);
+  const cleaned = JSON.parse(fs.readFileSync(cleanOutput, 'utf8'));
+
+  // Assert
+  assert.equal(cleaned.summary.errors, 0);
+  assert.equal(fs.existsSync(projectBuild), false);
+  assert.ok(cleaned.moved.some((entry) => entry.item.path === projectBuild));
+  const covered = cleaned.skipped.find((entry) => entry.item.path === nestedFile);
+  assert.ok(covered, 'expected the nested file row to be skipped as covered');
+  assert.match(covered.reason, /covered by selected directory/);
+  const buildMove = cleaned.moved.find((entry) => entry.item.path === projectBuild);
+  assert.equal(fs.existsSync(path.join(buildMove.destination, 'big-output.bin')), true);
+});

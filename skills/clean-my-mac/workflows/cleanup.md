@@ -4,7 +4,9 @@ This is the operational procedure for `/clean-my-mac`. The helper script is inte
 
 ## 1. Choose scope
 
-Default scan root is the current home directory. Use a narrower root for large-file, duplicate, or similar-image scans when the user names a folder:
+Default scan root is the current home directory. Machine-wide categories (`system-junk`, `ai-clutter`, `trash-bins`, `mail-attachments`) scan their fixed home/system locations regardless of `--root`; the root only narrows `large-files`, `duplicates`, `similar-images`, and root-relative `mole-clean` project output.
+
+Use a narrower root for large-file, duplicate, or similar-image scans when the user names a folder:
 
 ```bash
 node scripts/clean-my-mac.mjs scan \
@@ -87,6 +89,15 @@ node scripts/clean-my-mac.mjs clean \
 
 Prefer narrowing `--categories`; do not use blanket `--include-manual` across every category unless the user explicitly requested that exact behavior after seeing the report.
 
+**Warning: `--include-manual` selects every manual row in a category regardless of its `review` label.** Within one category, rows can mix safe-to-regenerate data with `running-app-cache`, `manual-cache-review` (expensive re-downloads), Apple service caches, sessions, or backups. Never rely on category narrowing alone for mixed categories such as `system-junk` or `ai-clutter`.
+
+**Preferred: curate the report.** The cleaner consumes exactly the rows present in the report JSON, so the precise review mechanism is to copy the report and keep only the rows the user explicitly authorized:
+
+1. Copy the report to a curated file (e.g. `/tmp/clean-my-mac-curated.json`).
+2. Remove every row the user did not approve — keep approved preselected rows and the specific manual rows/groups the user named.
+3. Clean the curated file with `--include-manual`. No category narrowing is needed because the file itself is the authorization.
+4. Rows nested inside another selected directory are skipped automatically (`covered by selected directory`), so a curated set may contain overlapping analytical rows without producing errors.
+
 ### Tier C: Trash emptying
 
 Rows already inside Trash cannot be moved to Trash again. They are permanent-deletion rows and require both flags:
@@ -101,6 +112,15 @@ node scripts/clean-my-mac.mjs clean \
 
 State clearly that this is irreversible. Do not combine it with ordinary junk cleanup unless the user explicitly asked for both.
 
+**Moving rows to Trash does not free disk space.** Space is only reclaimed when Trash is emptied. Tell the user this after a Tier A/B cleanup so they can choose between keeping Trash as a rollback window and emptying it now.
+
+**Emptying Trash right after a cleanup requires a fresh scan.** The original report only inventories Trash rows that existed at scan time; rows moved there by the cleanup itself are not in it. Rescan first, then clean that report:
+
+```bash
+node scripts/clean-my-mac.mjs scan --categories trash-bins --output /tmp/cmm-trash-report.json
+node scripts/clean-my-mac.mjs clean --report /tmp/cmm-trash-report.json --yes --include-trash --categories trash-bins
+```
+
 ## 6. Maintenance
 
 ### Flush DNS Cache
@@ -109,7 +129,7 @@ State clearly that this is irreversible. Do not combine it with ordinary junk cl
 node scripts/clean-my-mac.mjs maintenance flush-dns --yes
 ```
 
-The implementation uses `dscacheutil -flushcache` and sends `HUP` to `mDNSResponder`. If direct execution lacks permission, it tries passwordless sudo (`sudo -n`). If that is unavailable, report maintenance as unavailable instead of prompting for or storing credentials.
+The implementation uses `dscacheutil -flushcache` and sends `HUP` to `mDNSResponder`. If direct execution lacks permission, it tries passwordless sudo (`sudo -n`). If that is unavailable, report maintenance as unavailable instead of prompting for or storing credentials. Because `mDNSResponder` runs as root, this is the common outcome on most machines; when it happens, offer the user the exact command to run themselves (`sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder`) rather than treating the task as failed.
 
 ### Free Up Purgeable Space
 

@@ -1088,7 +1088,7 @@ async function cleanReport(options) {
     // Analytical categories may intentionally overlap; deletion still processes each path once.
     if (!selectedByPath.has(item.path)) selectedByPath.set(item.path, item);
   }
-  const selected = [...selectedByPath.values()];
+  const deduped = [...selectedByPath.values()];
 
   const result = {
     version: VERSION,
@@ -1100,6 +1100,19 @@ async function cleanReport(options) {
     skipped: [],
     errors: []
   };
+
+  // Rows nested inside another selected directory are already covered by that directory's move;
+  // processing them after the parent move would fail with ENOENT and produce misleading errors.
+  const directoryRows = deduped.filter((item) => item.kind === 'directory');
+  const selected = [];
+  for (const item of deduped) {
+    const covering = directoryRows.find((dir) => dir.path !== item.path && item.path.startsWith(`${dir.path}/`));
+    if (covering) {
+      result.skipped.push({ item, reason: `covered by selected directory ${covering.path}` });
+    } else {
+      selected.push(item);
+    }
+  }
 
   for (const item of selected) {
     const guard = protectedReason(item.path);

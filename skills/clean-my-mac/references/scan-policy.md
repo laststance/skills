@@ -60,7 +60,7 @@ Report rows contain:
 
 Before moving a file, the cleaner rechecks existence, kind, file size/mtime, and recursive directory size. Changed rows are skipped unless `--allow-changed` is explicitly supplied. Prefer rescanning over overriding.
 
-Analytical categories (`large-files`, `duplicates`, `similar-images`) may intentionally overlap because each row carries different review metadata. Action inventory rows are deduplicated by path, and the cleaner additionally deduplicates selected rows by path so a file is never processed twice in one clean run.
+Analytical categories (`large-files`, `duplicates`, `similar-images`) may intentionally overlap because each row carries different review metadata. Action inventory rows are deduplicated by path, and the cleaner additionally deduplicates selected rows by path so a file is never processed twice in one clean run. Rows nested inside another selected directory row are skipped as `covered by selected directory`, because the parent move already carries them; analytical rows inside a large generated-output directory therefore do not produce errors when both are selected.
 
 ## Trash Semantics
 
