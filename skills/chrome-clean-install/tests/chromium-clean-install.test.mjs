@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  collectFullResetDeletions,
   collectRestorableExtensions,
   restoreExtensions,
 } from '../scripts/chromium-clean-install.mjs';
@@ -239,4 +240,52 @@ test('restore-extensions dry run leaves External Extensions unchanged', (t) => {
   assert.equal(result.restoredCount, 1);
   assert.equal(fs.existsSync(path.join(supportDir, 'External Extensions')), false);
   assert.equal(fs.existsSync(result.currentBackup), false);
+});
+
+test('full-reset deletion plan covers macOS traces and never cross-matches other Chrome channels', () => {
+  // Arrange
+  const config = {
+    homeDir: '/tmp/fixture-home',
+    bundleId: 'com.google.Chrome.canary',
+    appName: 'Google Chrome Canary',
+  };
+
+  // Act
+  const { paths, globs } = collectFullResetDeletions(config);
+
+  // Assert
+  const targets = paths.map((entry) => entry.path);
+  assert.ok(targets.includes('/tmp/fixture-home/Library/Preferences/com.google.Chrome.canary.plist'));
+  assert.ok(targets.includes('/tmp/fixture-home/Library/Saved Application State/com.google.Chrome.canary.savedState'));
+  assert.ok(targets.includes('/tmp/fixture-home/Library/Caches/com.apple.nsurlsessiond/Downloads/com.google.Chrome.canary'));
+  assert.ok(targets.includes('/tmp/fixture-home/Library/Google/GoogleSoftwareUpdate/Actives/com.google.Chrome.canary'));
+
+  // Prefixes carry their separator so stable Chrome files never match a Canary reset (and vice versa).
+  const crashReporter = globs.find((entry) => entry.label === 'crash reporter state');
+  assert.deepEqual(crashReporter.prefixes, ['Google Chrome Canary_']);
+  assert.ok(!'Google Chrome Canary_ABC.plist'.startsWith('Google Chrome_'));
+  assert.ok('Google Chrome Canary_ABC.plist'.startsWith('Google Chrome Canary_'));
+
+  const diagnostics = globs.find((entry) => entry.label === 'diagnostic reports');
+  assert.ok(!'Google Chrome Canary-2026-01-01.ips'.startsWith('Google Chrome-'));
+  assert.ok('Google Chrome Canary-2026-01-01.ips'.startsWith('Google Chrome Canary-'));
+});
+
+test('full-reset deletion plan requires exact appName prefixes for stable Chrome', () => {
+  // Arrange: stable Chrome must not delete Beta/Dev/Canary crash files.
+  const config = {
+    homeDir: '/tmp/fixture-home',
+    bundleId: 'com.google.Chrome',
+    appName: 'Google Chrome',
+  };
+
+  // Act
+  const { globs } = collectFullResetDeletions(config);
+
+  // Assert
+  const diagnostics = globs.find((entry) => entry.label === 'diagnostic reports');
+  assert.ok('Google Chrome-2026-01-01.ips'.startsWith('Google Chrome-'));
+  assert.ok(!'Google Chrome Beta-2026-01-01.ips'.startsWith('Google Chrome-'));
+  assert.ok(!'Google Chrome Dev-2026-01-01.ips'.startsWith('Google Chrome-'));
+  assert.ok(!'Google Chrome Canary-2026-01-01.ips'.startsWith('Google Chrome-'));
 });

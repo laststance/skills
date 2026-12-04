@@ -14,6 +14,9 @@ const KNOWN_BROWSERS = [
     appPath: '/Applications/Google Chrome.app',
     supportDir: '~/Library/Application Support/Google/Chrome',
     cacheDir: '~/Library/Caches/Google/Chrome',
+    bundleId: 'com.google.Chrome',
+    keychainService: 'Chrome Safe Storage',
+    downloadUrl: 'https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',
   },
   {
     aliases: ['chrome canary', 'google chrome canary', 'canary'],
@@ -23,6 +26,9 @@ const KNOWN_BROWSERS = [
     appPath: '/Applications/Google Chrome Canary.app',
     supportDir: '~/Library/Application Support/Google/Chrome Canary',
     cacheDir: '~/Library/Caches/Google/Chrome Canary',
+    bundleId: 'com.google.Chrome.canary',
+    keychainService: 'Chrome Canary Safe Storage',
+    downloadUrl: 'https://dl.google.com/chrome/mac/universal/canary/googlechromecanary.dmg',
   },
   {
     aliases: ['chrome beta', 'google chrome beta', 'beta'],
@@ -32,6 +38,9 @@ const KNOWN_BROWSERS = [
     appPath: '/Applications/Google Chrome Beta.app',
     supportDir: '~/Library/Application Support/Google/Chrome Beta',
     cacheDir: '~/Library/Caches/Google/Chrome Beta',
+    bundleId: 'com.google.Chrome.beta',
+    keychainService: 'Chrome Beta Safe Storage',
+    downloadUrl: 'https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg',
   },
   {
     aliases: ['chrome dev', 'google chrome dev', 'dev'],
@@ -41,6 +50,9 @@ const KNOWN_BROWSERS = [
     appPath: '/Applications/Google Chrome Dev.app',
     supportDir: '~/Library/Application Support/Google/Chrome Dev',
     cacheDir: '~/Library/Caches/Google/Chrome Dev',
+    bundleId: 'com.google.Chrome.dev',
+    keychainService: 'Chrome Dev Safe Storage',
+    downloadUrl: 'https://dl.google.com/chrome/mac/universal/dev/googlechromedev.dmg',
   },
   {
     aliases: ['chrome for testing', 'google chrome for testing', 'cft'],
@@ -629,6 +641,246 @@ export function restoreExtensions(options = {}) {
   };
 }
 
+
+/** Collect every macOS trace a Chrome-family browser leaves outside its user-data/cache dirs.
+ *
+ * full-reset calls this to build its deletion plan. The list is empirically derived from what
+ * Chrome actually reads at launch (cfprefsd-backed preferences, saved state, crash reporter
+ * metadata, nsurlsessiond downloads, Google updater tickets) plus best-effort bundle-id
+ * locations that only some versions create. Deleting missing paths is a no-op.
+ *
+ * Glob prefixes deliberately include the separator character (`<appName>_`, `<appName>-`) so
+ * "Google Chrome" never matches "Google Chrome Canary" files.
+ *
+ * @param {object} config Browser config with homeDir, bundleId, and appName.
+ * @returns {{paths: Array<{label:string,path:string}>, globs: Array<{label:string,dir:string,prefixes:string[]}>}} Deletion plan.
+ * @example collectFullResetDeletions({ homeDir: '/tmp/h', bundleId: 'com.google.Chrome.canary', appName: 'Google Chrome Canary' })
+ */
+export function collectFullResetDeletions(config) {
+  const library = path.join(config.homeDir, 'Library');
+  const bundleId = String(config.bundleId || '');
+  const appName = String(config.appName || config.displayName);
+  const paths = [
+    { label: 'preferences plist', path: path.join(library, 'Preferences', `${bundleId}.plist`) },
+    { label: 'saved application state', path: path.join(library, 'Saved Application State', `${bundleId}.savedState`) },
+    { label: 'http storage', path: path.join(library, 'HTTPStorages', bundleId) },
+    { label: 'http storage cookies', path: path.join(library, 'HTTPStorages', `${bundleId}.binarycookies`) },
+    { label: 'webkit data', path: path.join(library, 'WebKit', bundleId) },
+    { label: 'binary cookies', path: path.join(library, 'Cookies', `${bundleId}.binarycookies`) },
+    { label: 'bundle-id caches', path: path.join(library, 'Caches', bundleId) },
+    { label: 'nsurlsession downloads', path: path.join(library, 'Caches', 'com.apple.nsurlsessiond', 'Downloads', bundleId) },
+    { label: 'google updater ticket', path: path.join(library, 'Google', 'GoogleSoftwareUpdate', 'Actives', bundleId) },
+    { label: 'app container', path: path.join(library, 'Containers', bundleId) },
+  ];
+  const globs = [
+    {
+      label: 'crash reporter state',
+      dir: path.join(library, 'Application Support', 'CrashReporter'),
+      prefixes: [`${appName}_`],
+    },
+    {
+      label: 'diagnostic reports',
+      dir: path.join(library, 'Logs', 'DiagnosticReports'),
+      prefixes: [`${appName}-`, `${appName}_`],
+    },
+  ];
+  return { paths, globs };
+}
+
+/** Delete one file or directory tree when present, logging the action.
+ * @param {string} target Absolute path to remove.
+ * @param {string} label Human-readable label for logs.
+ * @param {boolean} dryRun Print without deleting.
+ * @returns {boolean} True when the path existed.
+ * @example deletePathIfExists('/tmp/x.plist', 'preferences plist', false)
+ */
+function deletePathIfExists(target, label, dryRun) {
+  if (!fs.existsSync(target)) return false;
+  if (dryRun) {
+    console.log(`[dry-run] rm -rf "${target}" (${label})`);
+    return true;
+  }
+  fs.rmSync(target, { recursive: true, force: true });
+  console.log(`deleted=${target} (${label})`);
+  return true;
+}
+
+/** Delete directory entries whose names start with one of the exact prefixes.
+ * @param {string} dir Directory to scan.
+ * @param {string[]} prefixes Exact filename prefixes; the separator avoids cross-channel matches.
+ * @param {string} label Human-readable label for logs.
+ * @param {boolean} dryRun Print without deleting.
+ * @returns {number} Number of matched entries.
+ * @example deleteGlobMatches('/tmp/reports', ['Google Chrome Canary_'], 'crash reporter state', false)
+ */
+function deleteGlobMatches(dir, prefixes, label, dryRun) {
+  if (!fs.existsSync(dir)) return 0;
+  let count = 0;
+  for (const entry of fs.readdirSync(dir)) {
+    if (!prefixes.some((prefix) => entry.startsWith(prefix))) continue;
+    count += 1;
+    deletePathIfExists(path.join(dir, entry), label, dryRun);
+  }
+  return count;
+}
+
+/** Run a best-effort system command, logging failures without aborting the reset.
+ * @param {string} command Executable name.
+ * @param {string[]} args Arguments.
+ * @param {string} label Human-readable label for logs.
+ * @param {boolean} dryRun Print without executing.
+ * @returns {void}
+ * @example runBestEffort('killall', ['cfprefsd'], 'restart cfprefsd', false)
+ */
+function runBestEffort(command, args, label, dryRun) {
+  if (dryRun) {
+    console.log(`[dry-run] ${command} ${args.join(' ')} (${label})`);
+    return;
+  }
+  const result = childProcess.spawnSync(command, args, { stdio: 'ignore' });
+  console.log(`ran=${command} ${args.join(' ')} (${label}${result.status === 0 ? '' : ', non-zero exit ignored'})`);
+}
+
+/** Download the official dmg with curl so the install never depends on a browser.
+ * @param {string} url Official download URL.
+ * @param {string} destination Temporary dmg path.
+ * @returns {void}
+ * @throws Error when curl fails or the download is implausibly small.
+ * @example downloadDmg('https://dl.google.com/...dmg', '/tmp/chrome.dmg')
+ */
+function downloadDmg(url, destination) {
+  console.log(`downloading=${url}`);
+  const result = childProcess.spawnSync('curl', ['-sfL', '-o', destination, url], { stdio: 'inherit' });
+  if (result.status !== 0) throw new Error(`Download failed: ${url}`);
+  const size = fs.statSync(destination).size;
+  if (size < 50 * 1024 * 1024) throw new Error(`Download looks truncated (${size} bytes): ${url}`);
+  console.log(`downloaded_bytes=${size}`);
+}
+
+/** Mount a dmg at an explicit mount point and verify the expected app is inside.
+ * @param {string} dmgPath Downloaded dmg path.
+ * @param {string} appFileName Expected `<appName>.app` inside the dmg.
+ * @param {string} mountPoint Explicit mount directory.
+ * @returns {string} Path to the app inside the mounted dmg.
+ * @throws Error when the mount fails or the app is missing.
+ * @example mountDmgAndFindApp('/tmp/chrome.dmg', 'Google Chrome.app', '/tmp/chrome-mount')
+ */
+function mountDmgAndFindApp(dmgPath, appFileName, mountPoint) {
+  fs.mkdirSync(mountPoint, { recursive: true });
+  const attach = childProcess.spawnSync('hdiutil', ['attach', dmgPath, '-nobrowse', '-readonly', '-mountpoint', mountPoint, '-quiet'], { stdio: 'ignore' });
+  if (attach.status !== 0) throw new Error(`hdiutil attach failed for ${dmgPath}`);
+  const appInDmg = path.join(mountPoint, appFileName);
+  if (!fs.existsSync(appInDmg)) {
+    childProcess.spawnSync('hdiutil', ['detach', mountPoint, '-quiet'], { stdio: 'ignore' });
+    throw new Error(`${appFileName} not found inside ${dmgPath}`);
+  }
+  return appInDmg;
+}
+
+/** Perform a complete clean install: backup, exhaustive trace deletion, and official reinstall.
+ *
+ * full-reset is the scorched-earth counterpart of backup. The browser profile/cache move to a
+ * timestamped backup first (so restore-bookmarks/restore-extensions still work), then every
+ * other macOS trace is deleted: cfprefsd-backed preferences, saved state, crash reporter data,
+ * nsurlsessiond downloads, updater tickets, and best-effort bundle-id locations. The app itself
+ * moves to Trash and a fresh copy is installed from the official Google dmg. The dmg downloads
+ * and verifies BEFORE anything destructive so a network failure never strands the user.
+ *
+ * Supports the four Google Chrome channels that have official direct dmgs. Other Chromium
+ * browsers need a manual reinstall, so they are refused rather than left without a browser.
+ *
+ * @param {Record<string, string|boolean>} options CLI options.
+ * @returns {{backupDir:string, appPath:string}} Reset summary.
+ * @throws Error for unsupported browsers or failed download/mount steps.
+ * @example fullReset({ browser: 'Chrome Canary' })
+ */
+export function fullReset(options = {}) {
+  const config = resolveBrowserConfig(options);
+  if (!config.downloadUrl) {
+    throw new Error(`full-reset supports Google Chrome, Chrome Beta, Chrome Dev, and Chrome Canary only; reinstall ${config.displayName} manually after running backup.`);
+  }
+  if (!config.supportDir) throw new Error('Unknown browser requires --support-dir; pass --cache-dir if available.');
+
+  const dryRun = Boolean(options['dry-run']);
+  const timestamp = String(options.timestamp || timestampNow());
+  const backupRoot = expandHome(String(options['backup-root'] || '~/Desktop'), config.homeDir);
+  const backupDir = path.join(backupRoot, `${slugify(config.displayName)}-clean-backup-${timestamp}`);
+  const movedSupport = path.join(backupDir, 'Application Support');
+  const movedCache = path.join(backupDir, 'Caches');
+  const dmgPath = path.join(os.tmpdir(), `${slugify(config.displayName)}-full-reset-${timestamp}.dmg`);
+  const mountPoint = path.join(os.tmpdir(), `${slugify(config.displayName)}-full-reset-mount-${timestamp}`);
+  const appFileName = `${config.appName}.app`;
+  const { paths: tracePaths, globs } = collectFullResetDeletions(config);
+
+  console.log(`browser=${config.displayName}`);
+  console.log(`app=${config.appPath}`);
+  console.log(`backup=${backupDir}`);
+  console.log(`dmg=${config.downloadUrl}`);
+  quitBrowser(config, dryRun, Boolean(options['skip-quit']));
+
+  // Download and mount-verify before any destructive step so network failure strands no one.
+  let appInDmg;
+  if (dryRun) {
+    console.log(`[dry-run] curl -sfL -o "${dmgPath}" "${config.downloadUrl}"`);
+    console.log(`[dry-run] hdiutil attach "${dmgPath}" -mountpoint "${mountPoint}"`);
+  } else {
+    downloadDmg(config.downloadUrl, dmgPath);
+    appInDmg = mountDmgAndFindApp(dmgPath, appFileName, mountPoint);
+  }
+
+  // Move user data into backup before touching anything else; restore commands depend on it.
+  moveIfExists(config.supportDir, movedSupport, dryRun);
+  moveIfExists(config.cacheDir, movedCache, dryRun);
+  if (!dryRun) {
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(backupDir, 'manifest.json'),
+      JSON.stringify({ config, moved: { supportDir: movedSupport, cacheDir: movedCache }, mode: 'full-reset', createdAt: new Date().toISOString() }, null, 2),
+    );
+  }
+
+  for (const trace of tracePaths) deletePathIfExists(trace.path, trace.label, dryRun);
+  for (const glob of globs) deleteGlobMatches(glob.dir, glob.prefixes, glob.label, dryRun);
+  // cfprefsd caches preferences per-process, so plist deletion alone leaves stale state behind.
+  runBestEffort('defaults', ['delete', config.bundleId], 'delete cached preferences', dryRun);
+  runBestEffort('killall', ['cfprefsd'], 'restart cfprefsd', dryRun);
+  runBestEffort('security', ['delete-generic-password', '-s', config.keychainService], 'delete safe-storage keychain item', dryRun);
+
+  if (fs.existsSync(config.appPath)) {
+    const trashedApp = path.join(config.homeDir, '.Trash', `${config.appName}.app.full-reset-${timestamp}`);
+    if (dryRun) {
+      console.log(`[dry-run] mv "${config.appPath}" "${trashedApp}"`);
+    } else {
+      fs.renameSync(config.appPath, trashedApp);
+      console.log(`trashed_app=${trashedApp}`);
+    }
+  } else {
+    console.log(`missing=${config.appPath} (app already absent)`);
+  }
+
+  if (dryRun) {
+    console.log(`[dry-run] cp -R "<dmg>/${appFileName}" "/Applications/${appFileName}"`);
+    console.log(`[dry-run] hdiutil detach "${mountPoint}"`);
+  } else {
+    try {
+      fs.cpSync(appInDmg, path.join('/Applications', appFileName), { recursive: true });
+      console.log(`installed=/Applications/${appFileName}`);
+    } finally {
+      childProcess.spawnSync('hdiutil', ['detach', mountPoint, '-quiet'], { stdio: 'ignore' });
+      fs.rmSync(mountPoint, { recursive: true, force: true });
+    }
+    fs.rmSync(dmgPath, { force: true });
+    if (!fs.existsSync(path.join('/Applications', appFileName))) {
+      throw new Error(`Install verification failed: /Applications/${appFileName} is missing.`);
+    }
+  }
+
+  console.log('next=launch the browser once to regenerate a clean profile, then verify the original issue');
+  console.log(`next=restore bookmarks: node scripts/chromium-clean-install.mjs restore-bookmarks --browser "${config.displayName}" --from-backup "${backupDir}"`);
+  console.log(`next=restore extensions: node scripts/chromium-clean-install.mjs restore-extensions --browser "${config.displayName}" --from-backup "${backupDir}"`);
+  return { backupDir, appPath: path.join('/Applications', appFileName) };
+}
+
 /** Run the selected command and surface errors as concise CLI failures.
  * @param {string[]} argv Raw command arguments.
  * @returns {void}
@@ -646,6 +898,10 @@ export function main(argv = process.argv.slice(2)) {
   }
   if (command === 'restore-extensions') {
     restoreExtensions(options);
+    return;
+  }
+  if (command === 'full-reset') {
+    fullReset(options);
     return;
   }
   throw new Error(`Unknown command: ${command}`);
