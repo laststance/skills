@@ -116,7 +116,10 @@ const KNOWN_BROWSERS = [
   },
 ];
 
-/** Parse CLI flags so the script can run backup or bookmark-only restore.
+const EXTENSION_ID_PATTERN = /^[a-z]{32}$/;
+const CHROME_WEB_STORE_UPDATE_URL = 'https://clients2.google.com/service/update2/crx';
+
+/** Parse CLI flags so the script can run backup or restore commands.
  * @param {string[]} argv Raw command arguments after node/script.
  * @returns {{command:string, options:Record<string, string|boolean>}} Parsed command and options.
  * @example parseArgs(['backup', '--browser', 'Chrome'])
@@ -227,6 +230,165 @@ export function countBookmarks(filePath) {
     return visit(node.children || []);
   };
   return visit(Object.values(data.roots || {}));
+}
+
+/** Read extension registration metadata without copying browser-protected preference entries.
+ *
+ * restore-extensions calls this while scanning the backed-up profile. Modern Chrome keeps
+ * extension registration in `Secure Preferences`; older Chromium profiles may keep it in
+ * `Preferences`, so the first non-empty settings object wins.
+ *
+ * @param {string} profileDir Profile directory such as `<user-data>/Default`.
+ * @returns {{settings: Record<string, object>, sourceFile: string|undefined}} Settings object and its source file.
+ * @throws SyntaxError when an existing preferences file contains invalid JSON.
+ * @example readExtensionSettings('/tmp/backup/Application Support/Default')
+ */
+export function readExtensionSettings(profileDir) {
+  let firstAvailable;
+  for (const fileName of ['Secure Preferences', 'Preferences']) {
+    const filePath = path.join(profileDir, fileName);
+    if (!fs.existsSync(filePath)) continue;
+    const preferences = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const settings = preferences.extensions?.settings;
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) continue;
+    const candidate = { settings, sourceFile: filePath };
+    if (Object.keys(settings).length > 0) return candidate;
+    firstAvailable ||= candidate;
+  }
+  return firstAvailable || { settings: {}, sourceFile: undefined };
+}
+
+/** Pick a Web Store update URL only for browser families that use the Chrome Web Store.
+ * @param {object} config Browser config resolved by restore-extensions.
+ * @returns {string|undefined} Fallback update URL, or undefined for browsers with another store.
+ * @example fallbackUpdateUrl({ displayName: 'Google Chrome' })
+ */
+function fallbackUpdateUrl(config = {}) {
+  const name = String(config.displayName || '').toLowerCase();
+  if (/(chrome|chromium|brave|arc|dia|vivaldi)/.test(name)) return CHROME_WEB_STORE_UPDATE_URL;
+  return undefined;
+}
+
+/** Check whether extension prefs point inside the profile rather than to unpacked code elsewhere.
+ * @param {object} entry One `extensions.settings` entry.
+ * @returns {boolean} True when the stored path is relative.
+ * @example hasRelativeExtensionPath({ path: 'abcdef/1.0_0' })
+ */
+function hasRelativeExtensionPath(entry) {
+  return typeof entry?.path === 'string' && entry.path.length > 0 && !path.isAbsolute(entry.path);
+}
+
+/** Extract extensions that Chromium can reinstall through the supported External Extensions mechanism.
+ *
+ * restore-extensions calls this after locating the backed-up profile. It intentionally skips
+ * component, policy, command-line, unpacked, stale, and non-store installs because copying their
+ * secure preference entries would tamper with Chromium's integrity-protected settings.
+ *
+ * @param {string} profileDir Backed-up profile directory to scan.
+ * @param {object} config Browser config used for a browser-family update URL fallback.
+ * @returns {{extensions: Array<object>, skipped: Array<object>, sourceFile: string|undefined}} Restore candidates, skips, and metadata source.
+ * @throws SyntaxError when the backing preferences file contains invalid JSON.
+ * @example collectRestorableExtensions('/tmp/backup/Application Support/Default', config)
+ */
+export function collectRestorableExtensions(profileDir, config = {}) {
+  const { settings, sourceFile } = readExtensionSettings(profileDir);
+  const extensions = [];
+  const skipped = [];
+
+  for (const [id, entry] of Object.entries(settings)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+
+    // Chromium leaves empty entries behind for some removed extensions; they are not install candidates.
+    const hasInstallMetadata = 'location' in entry || 'from_webstore' in entry || 'manifest' in entry;
+    if (!hasInstallMetadata) continue;
+
+    const name = typeof entry.manifest?.name === 'string' && entry.manifest.name ? entry.manifest.name : id;
+    const skip = (reason) => skipped.push({ id, name, reason });
+
+    if (!EXTENSION_ID_PATTERN.test(id)) {
+      skip('invalid_extension_id');
+      continue;
+    }
+
+    const manifestUpdateUrl = typeof entry.manifest?.update_url === 'string' && entry.manifest.update_url
+      ? entry.manifest.update_url
+      : undefined;
+    const updateUrl = manifestUpdateUrl || (entry.from_webstore === true ? fallbackUpdateUrl(config) : undefined);
+    const location = typeof entry.location === 'number' ? entry.location : undefined;
+    const internalUserInstall = location === 1;
+    const legacyInternalInstall = location === undefined && hasRelativeExtensionPath(entry) && (entry.from_webstore === true || Boolean(updateUrl));
+    const externalDownloadInstall = location === 6;
+
+    if (!internalUserInstall && !legacyInternalInstall && !externalDownloadInstall) {
+      skip(`unsupported_location_${location ?? 'missing'}`);
+      continue;
+    }
+    if (!entry.manifest || typeof entry.manifest !== 'object') {
+      skip('missing_manifest');
+      continue;
+    }
+    if (!updateUrl) {
+      skip('missing_update_url');
+      continue;
+    }
+    if (!updateUrl.startsWith('https://')) {
+      skip('insecure_update_url');
+      continue;
+    }
+
+    extensions.push({
+      id,
+      name,
+      version: typeof entry.manifest.version === 'string' ? entry.manifest.version : '',
+      updateUrl,
+      disabled: Array.isArray(entry.disable_reasons) && entry.disable_reasons.length > 0,
+    });
+  }
+
+  extensions.sort((left, right) => (
+    left.name.toLowerCase().localeCompare(right.name.toLowerCase()) || left.id.localeCompare(right.id)
+  ));
+  return { extensions, skipped, sourceFile };
+}
+
+/** Copy existing External Extensions JSON files before restore overwrites matching entries.
+ * @param {string} externalDir Destination `External Extensions` directory.
+ * @param {string} currentBackup Backup directory for pre-restore files.
+ * @returns {number} Number of JSON files copied.
+ * @example backupExistingExternalExtensions('/tmp/profile/External Extensions', '/tmp/backup')
+ */
+function backupExistingExternalExtensions(externalDir, currentBackup) {
+  if (!fs.existsSync(externalDir)) return 0;
+  let count = 0;
+  for (const entry of fs.readdirSync(externalDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    fs.copyFileSync(path.join(externalDir, entry.name), path.join(currentBackup, entry.name));
+    count += 1;
+  }
+  return count;
+}
+
+/** Write JSON atomically so a browser launch cannot observe a partially written external extension file.
+ * @param {string} filePath Destination JSON path.
+ * @param {object} value JSON-serializable value.
+ * @returns {void}
+ * @example writeJsonAtomic('/tmp/id.json', { external_update_url: 'https://example.com/crx' })
+ */
+function writeJsonAtomic(filePath, value) {
+  const temporaryPath = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`);
+  fs.renameSync(temporaryPath, filePath);
+}
+
+/** Print one log-safe extension label without embedded newlines.
+ * @param {object} extension Extension restore candidate or skip record.
+ * @returns {string} Single-line label.
+ * @example formatExtensionLabel({ id: 'abcdef', name: 'Extension' })
+ */
+function formatExtensionLabel(extension) {
+  const name = String(extension.name || extension.id).replace(/\s+/g, ' ').trim();
+  const id = String(extension.id).replace(/\s+/g, ' ').trim();
+  return `${name} (${id})`;
 }
 
 /** Quit the browser before profile files move so SQLite/JSON state is not mid-write.
@@ -387,6 +549,86 @@ export function restoreBookmarks(options = {}) {
   return { sourceCount, restoredCount, currentBackup };
 }
 
+/** Restore installed store extensions by writing Chromium External Extensions JSON files.
+ *
+ * restore-extensions runs after backup and after the browser has created a clean profile. It does
+ * not copy `Extensions/` or integrity-protected `Secure Preferences` entries; Chromium downloads
+ * current extension builds from their original update URLs and asks the user to approve them.
+ * Extension settings, permissions, enabled state, and unpacked/policy/component extensions are not restored.
+ *
+ * @param {Record<string, string|boolean>} options CLI options including `from-backup`.
+ * @returns {{restoredCount:number, skippedCount:number, backedUpCount:number, currentBackup:string, externalDir:string, extensions:Array<object>, skipped:Array<object>}} Restore summary.
+ * @throws Error when no backup/profile metadata or no target support directory exists in the CLI options.
+ * @example restoreExtensions({ browser: 'Chrome', 'from-backup': '/tmp/backup' })
+ */
+export function restoreExtensions(options = {}) {
+  const config = resolveBrowserConfig(options);
+  const fromBackup = expandHome(String(options['from-backup'] || ''), config.homeDir);
+  if (!fromBackup) throw new Error('restore-extensions requires --from-backup "/path/to/backup".');
+  if (!config.supportDir) throw new Error('Unknown browser requires --support-dir for restore.');
+
+  const dryRun = Boolean(options['dry-run']);
+  const backupSupportDir = findBackupSupportDir(fromBackup);
+  const sourceProfile = path.join(backupSupportDir, config.profile);
+  const destinationProfile = path.join(config.supportDir, config.profile);
+  if (!fs.existsSync(sourceProfile)) throw new Error(`Missing source profile: ${sourceProfile}`);
+
+  const { extensions, skipped, sourceFile } = collectRestorableExtensions(sourceProfile, config);
+  const externalDir = path.join(config.supportDir, 'External Extensions');
+  const currentBackup = path.join(
+    expandHome(String(options['backup-root'] || '~/Desktop'), config.homeDir),
+    `${slugify(config.displayName)}-current-external-extensions-before-restore-${timestampNow()}`,
+  );
+
+  console.log(`browser=${config.displayName}`);
+  console.log(`source_profile=${sourceProfile}`);
+  console.log(`settings_source=${sourceFile || '(not found)'}`);
+  console.log(`external_extensions=${externalDir}`);
+  console.log(`current_backup=${currentBackup}`);
+  if (!fs.existsSync(destinationProfile)) console.log(`warning=destination profile not found: ${destinationProfile}`);
+  for (const extension of extensions) console.log(`restore_extension=${formatExtensionLabel(extension)}`);
+  for (const extension of skipped) console.log(`skip_extension=${formatExtensionLabel(extension)} reason=${extension.reason}`);
+  quitBrowser(config, dryRun, Boolean(options['skip-quit']));
+
+  let backedUpCount = 0;
+  if (!dryRun) {
+    fs.mkdirSync(externalDir, { recursive: true });
+    fs.mkdirSync(currentBackup, { recursive: true });
+    backedUpCount = backupExistingExternalExtensions(externalDir, currentBackup);
+    for (const extension of extensions) {
+      writeJsonAtomic(path.join(externalDir, `${extension.id}.json`), {
+        external_update_url: extension.updateUrl,
+      });
+    }
+    writeJsonAtomic(path.join(currentBackup, 'restore-extensions-report.json'), {
+      browser: config.displayName,
+      profile: config.profile,
+      createdAt: new Date().toISOString(),
+      sourceFile,
+      externalDir,
+      backedUpCount,
+      restored: extensions,
+      skipped,
+      note: 'Chromium downloads current extension builds from these update URLs; extension settings are not restored.',
+    });
+  }
+
+  console.log(`restorable_extension_count=${extensions.length}`);
+  console.log(`skipped_extension_count=${skipped.length}`);
+  console.log(`existing_external_extension_backup_count=${backedUpCount}`);
+  console.log('note=External Extensions are browser-level; Chromium can offer the install in every local profile');
+  console.log('next=relaunch the browser and approve the external extension prompt; extension settings are not restored');
+  return {
+    restoredCount: extensions.length,
+    skippedCount: skipped.length,
+    backedUpCount,
+    currentBackup,
+    externalDir,
+    extensions,
+    skipped,
+  };
+}
+
 /** Run the selected command and surface errors as concise CLI failures.
  * @param {string[]} argv Raw command arguments.
  * @returns {void}
@@ -400,6 +642,10 @@ export function main(argv = process.argv.slice(2)) {
   }
   if (command === 'restore-bookmarks') {
     restoreBookmarks(options);
+    return;
+  }
+  if (command === 'restore-extensions') {
+    restoreExtensions(options);
     return;
   }
   throw new Error(`Unknown command: ${command}`);

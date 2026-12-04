@@ -1,13 +1,13 @@
 ---
 name: chrome-clean-install
-description: Refresh Chromium-based browsers by backing up profile/cache data, guiding a clean reinstall, and restoring bookmarks only. Use when Chrome, Chrome Canary, Edge, Brave, Arc, Dia, or another Chromium browser has browser-specific corruption, black screens, Meet/video issues, bad flags, GPU/WebGL cache problems, or profile-state bugs.
+description: Refresh Chromium-based browsers by backing up profile/cache data, guiding a clean reinstall, restoring bookmarks, and optionally reinstalling store extensions through Chromium External Extensions. Use when Chrome, Chrome Canary, Edge, Brave, Arc, Dia, or another Chromium browser has browser-specific corruption, black screens, Meet/video issues, bad flags, GPU/WebGL cache problems, or profile-state bugs.
 ---
 
 # Chrome Clean Install
 
 ## Purpose
 
-Use this skill to perform a clean-install-style refresh for Chromium-based browsers without losing the old profile. The workflow moves profile/cache data to a timestamped backup, lets the browser regenerate clean state, and restores bookmarks only when requested.
+Use this skill to perform a clean-install-style refresh for Chromium-based browsers without losing the old profile. The workflow moves profile/cache data to a timestamped backup, lets the browser regenerate clean state, and restores bookmarks or store extension install entries only when requested.
 
 Default browser: `Chrome`. If the prompt includes a browser name, use that name.
 
@@ -34,12 +34,16 @@ Default browser: `Chrome`. If the prompt includes a browser name, use that name.
    ```bash
    node scripts/chromium-clean-install.mjs restore-bookmarks --browser "Chrome" --from-backup "/path/to/backup"
    ```
+7. If installed store extensions should return after the clean profile is validated:
+   ```bash
+   node scripts/chromium-clean-install.mjs restore-extensions --browser "Chrome" --from-backup "/path/to/backup"
+   ```
 
 ## Safety Rules
 
 - Move data into a backup folder; do not delete profile/cache data.
 - Quit the browser before moving or restoring files.
-- Restore only `Bookmarks` and `Bookmarks.bak` unless the user explicitly asks for more.
+- Restore only `Bookmarks` and `Bookmarks.bak` unless the user explicitly asks for more; never copy `Extensions/` or `Secure Preferences` into the clean profile. `restore-extensions` writes only `External Extensions/<id>.json` install entries.
 - If the browser is unknown, require explicit `--support-dir` and optional `--cache-dir`.
 - If the user has not launched the reinstalled browser yet, ask them to launch once so the destination profile exists.
 

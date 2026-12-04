@@ -12,6 +12,7 @@
 4. Reinstall the app if requested, or relaunch it to regenerate a clean profile.
 5. Test the original issue before enabling Sync, installing extensions, or changing flags.
 6. Restore bookmarks only after the clean profile is created.
+7. Restore extensions only after the issue stays fixed in the clean profile; otherwise extensions can reintroduce the failure.
 
 ## Restore Bookmarks Only
 
@@ -20,10 +21,34 @@ Run:
 ```bash
 node scripts/chromium-clean-install.mjs restore-bookmarks \
   --browser "Chrome Canary" \
-  --from-backup "$HOME/Desktop/google-chrome-canary-clean-backup-YYYYMMDD-HHMMSS"
+  --from-backup "$HOME/Desktop/google-chrome-canary-clean-backup-YYYYMMDDHHMMSS"
 ```
 
 The script copies `Bookmarks` and `Bookmarks.bak` from the backup profile into the current profile. It first backs up any current destination bookmark files to Desktop.
+
+## Restore Store Extensions
+
+Run a dry run first, then restore:
+
+```bash
+node scripts/chromium-clean-install.mjs restore-extensions \
+  --browser "Chrome" \
+  --from-backup "$HOME/Desktop/google-chrome-clean-backup-YYYYMMDDHHMMSS" \
+  --dry-run
+
+node scripts/chromium-clean-install.mjs restore-extensions \
+  --browser "Chrome" \
+  --from-backup "$HOME/Desktop/google-chrome-clean-backup-YYYYMMDDHHMMSS"
+```
+
+The script scans the backup profile's `Secure Preferences` (falling back to `Preferences`) and writes `<user-data>/External Extensions/<extension-id>.json` for user-installed or external-download extensions that have HTTPS update URLs. On the next launch, Chromium downloads current extension builds from those URLs. macOS normally shows an external-extension confirmation; the user must approve it.
+
+This restore is intentionally not a binary/profile copy:
+
+- Extension settings, permissions, enabled/disabled state, cookies, and storage are not restored.
+- Unpacked, component, policy, command-line, stale, and non-HTTPS-update extensions are skipped and listed in `restore-extensions-report.json`.
+- Existing destination `External Extensions/*.json` files are copied to the timestamped backup before overwrite.
+- `External Extensions` lives at the user-data root rather than inside a profile, so Chromium can offer the install in every local profile, not only the profile passed with `--profile`.
 
 ## Profiles
 
