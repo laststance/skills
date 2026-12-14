@@ -106,7 +106,7 @@ playwright-cli state-load .auth.json   # after one-time login + state-save
 
 **Cursor IDE browser flow:**
 
-1. `kill-port 8080` → start dev server if needed (`pnpm dev -p 8080`).
+1. `lsof -nP -iTCP:8080 -sTCP:LISTEN -t | xargs kill` → start dev server if needed (`pnpm dev -p 8080`).
 2. `browser_tabs` (list) → `browser_navigate` to landing / login URL.
 3. `browser_lock` → operate → leave open (see Phase 6).
 

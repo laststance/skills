@@ -45,8 +45,9 @@ preemptively before opening the browser.
 
 ## Verification protocol
 
-1. Start the app with the project dev command, using `kill-port <port>` first
-   when a fixed port is used.
+1. Start the app with the project dev command. When a fixed port is used, first
+   stop only the process listening on it:
+   `lsof -nP -iTCP:<port> -sTCP:LISTEN -t | xargs kill`.
 2. Open the target page and capture a fresh snapshot.
 3. Get fresh bounding boxes for the source and target **immediately** before
    dragging.

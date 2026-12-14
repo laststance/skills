@@ -127,7 +127,7 @@ in practice, flipping the default to inline needs no code change.)
 ### Phase 0 — Preflight
 1. Ensure no stale driver session: `playwright-cli list`; detach/`kill-all` if wedged.
 2. Ensure the target app is running with its debug surface. For skills-desktop:
-   `kill-port 9222` if a prior `pnpm dev` died unclean, then `pnpm dev`.
+   `lsof -nP -iTCP:9222 -sTCP:LISTEN -t | xargs kill` if a prior `pnpm dev` died unclean, then `pnpm dev`.
 3. Attach: `playwright-cli attach --cdp=http://localhost:9222`. All later commands use
    `--s=default`.
 4. Detect `./DESIGN.md`; note project-aware vs generic mode in the report header.

@@ -50,7 +50,7 @@ A tour turns "the diff the agent wrote" into a guided, runtime-verified walkthro
 | Bridge extension alive | `curl -s http://127.0.0.1:7779/health` → `{"status":"ok"}` | Install **Debug MCP Bridge** (`laststance.vscode-debug-mcp-bridge`, [VS Code Marketplace / Open VSX](https://github.com/laststance/vscode-debug-mcp)) in the IDE **window that has the target project open**, or run command "Debug MCP Bridge: Start Server" there. The bridge binds 7779 per IDE window — the owning window is where paused files will open. |
 | playwright-cli | `playwright-cli --version` | `npm install -g @playwright/cli@latest` |
 | Chrome binary | `ls "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` | Any Chromium with `--remote-debugging-port` works; adjust path |
-| Target app boots | project dev command | Run `kill-port <port>` first per user rules |
+| Target app boots | project dev command | First stop only the listener: `lsof -nP -iTCP:<port> -sTCP:LISTEN -t \| xargs kill` |
 
 Start the bridge BEFORE launching the debug session — the bridge's DAP tracker only sees sessions created after it is running (known limitation #1 in vscode-debug-mcp TODO.md).
 
@@ -108,7 +108,7 @@ For each stop write down: file:line (absolute path), the screen URL where it fir
 git -C <project root> status --porcelain > /tmp/pr-tour-git-baseline.txt
 
 # 1. Dev server (background)
-kill-port <port>; <dev command>   # wait for "Ready"
+lsof -nP -iTCP:<port> -sTCP:LISTEN -t | xargs kill; <dev command>   # wait for "Ready"
 
 # 2. External Chrome with CDP + anti-throttle flags (background).
 #    Throttle flags are mandatory: an occluded window stalls rAF and playwright

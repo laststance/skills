@@ -41,7 +41,7 @@ Nearest UI anchor when paused: whole tab panel (DnD two-column layout), not a si
 ## Phase 2–3 — Browser (Cursor / zumen-fe)
 
 ```
-kill-port 8080 && pnpm dev -p 8080
+lsof -nP -iTCP:8080 -sTCP:LISTEN -t | xargs kill; pnpm dev -p 8080
 browser_navigate https://local.zume-n.com/
 browser_lock
 # 設定 → 案件項目の設定
