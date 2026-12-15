@@ -27,7 +27,7 @@ Colors: top band `#111827`, side panel `#0b1220`, text `#e5e7eb`, muted `#9ca3af
 
 - `確認事項`: the current line is orange with `▶`. A failed line is red with `✕`. A passed check has no mark: its line returns to plain text.
 - `操作`: 5 lines, the current one plus up to 2 before and 2 after. Current is orange with `▶`, past is plain, future is muted.
-- An 操作 is current from its `act-start` until the next `act-start` in the same step, idle time included. Before a step's first `act`, every line is future.
+- An 操作 is current from its `act-start` until the next `act-start` in the same step, idle time included. Before a step's first `act`, every line is future and the list starts at the first line.
 - Before the first `step` event the top band holds only the clock.
 
 ## Side panel
@@ -102,6 +102,7 @@ API durations are always the real ones, also inside a fast-forwarded stretch.
 | `console のエラー・警告(このステップ)` | `console errors and warnings (this step)` |
 | `(なし)` | `(none)` |
 | `早送り:` | `Fast-forward:` |
+| `秒` (badge unit) | `s` |
 | `応答待ち` | `waiting for response` |
 | `観察を書いている` | `writing notes` |
 | `次のステップへ` | `next step` |
@@ -161,6 +162,8 @@ One entry per HUD still. A new still is drawn when the HUD state or the clock's 
 - `kind` is `title`, `steps`, `step` or `summary`.
 - Check `status` is `idle`, `current`, `pass` or `fail`. Operation `status` is `past`, `current` or `future`.
 - A pending row has `status: "…"` and `duration: "通信中"`.
+- A `console` entry is `{ "level": "error" | "warning", "text" }`.
+- A `title` still has `card: { "title", "goal", "environment", "recordedAt", "stepCount" }`; a `steps` still has `card: { "steps": [{ "n", "title" }] }`.
 - On the summary card, `summary` is `[{ "n", "title", "result", "note", "videoTime", "api" }]` with display strings (`問題なし`, `00:08.0`, `1 件`).
-- Each entry also has `labels`: the label strings drawn on that still, in the render language (`checks`, `doing`, `operations`, `api`, `console` on a step still).
+- Each entry also has `labels`: the label strings drawn on that still, in the render language (`checks`, `doing`, `operations`, `api`, `console` on a step still). Labels with a count keep a `{n}` slot (`前に {n} 件`, `ほか {n} 項目`) that the still fills.
 - The clock floors to the second. `動画の時刻` rounds to 0.1 s.
