@@ -1,0 +1,12 @@
+{
+  "name": "demo",
+  "lang": "ja",
+  "title": "qa-video-evidence demo app",
+  "goal": "Each button does what its label says",
+  "environment": ["fixtures/demo-app on 127.0.0.1", "headless Chromium, 1280x800"],
+  "steps": [
+    { "title": "Load data", "checks": ["#out shows {\"ok\":true}"] },
+    { "title": "Break", "checks": ["An error banner appears"] },
+    { "title": "Greeting", "checks": ["Hello, Ada is shown"] }
+  ]
+}

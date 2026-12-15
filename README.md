@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-30-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-31-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -67,6 +67,7 @@ npx skills add laststance/skills --skill mac-security-sweep
 npx skills add laststance/skills --skill pr-tour
 npx skills add laststance/skills --skill product-inspiration
 npx skills add laststance/skills --skill prop-drill
+npx skills add laststance/skills --skill qa-video-evidence
 npx skills add laststance/skills --skill search
 npx skills add laststance/skills --skill setup-claude-md-with-agents-md-symlink
 npx skills add laststance/skills --skill skill-retro
@@ -103,6 +104,7 @@ npx skills add laststance/skills --skill visual-lint
 | [pr-tour](skills/pr-tour/) | Live onboarding tour of newly implemented code. Runs the target app in a debug session — the vscode-debug-mcp bridge and playwright-cli attach to the same Chrome — pauses at curated breakpoints inside the new code while driving the real UI, narrates each stop in chat mapping UI moments to exact file:line, and writes a replayable tour artifact (before/after screenshots + deep-trace-extension replay table). | `playwright-cli` **(required)**, [Debug MCP Bridge](https://github.com/laststance/vscode-debug-mcp) **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [product-inspiration](skills/product-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [prop-drill](skills/prop-drill/) | Trace React prop-drilling paths from origin definition to leaf consumers. Shows the original prop definition as a clickable code block, the full drilling route as a table, and a Mermaid flowchart. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
+| [qa-video-evidence](skills/qa-video-evidence/) | Records a QA evidence video of a web app. The real browser session plays beside a HUD that names the step, its checks, the operation in progress, each API call with its real duration, and console errors and warnings. Idle time is fast-forwarded under a badge that says why. Writes one 1920×1080 mp4 plus `summary.json`, and ships a `CLAUDE.md` snippet that makes gstack `/qa` and `/qa-only` leave one. | `playwright-cli` **(required)**, `ffmpeg` with `libx264` **(required)**, [Node.js](https://nodejs.org/) 20+ **(required)** |
 | [search](skills/search/) | Iterative multi-tool research. Picks the best-fit tool (WebSearch, WebFetch, Exa, Perplexity, Tavily, Context7, DeepWiki) for the question type, then switches tool families across up to 3 passes until a citation-backed answer is reached. | [Exa MCP](https://github.com/exa-labs/exa-mcp-server) (recommended), [Perplexity MCP](https://github.com/ppl-ai/modelcontextprotocol) (recommended), [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
 | [setup-claude-md-with-agents-md-symlink](skills/setup-claude-md-with-agents-md-symlink/) | Convert AGENTS.md files under given directories into symlinks of CLAUDE.md as the single source of truth. Merges differing pairs only after verifying facts against project state, and respects conversion-forbidding project rules, upstream/vendored trees, and local-only gitignore policies. | [fd](https://github.com/sharkdp/fd) (recommended) |
 | [skill-retro](skills/skill-retro/) | Reviews the last skill run, explains what caused any problems, and applies supported fixes to the skill's source. Use `--review-only` to see suggestions without editing. | — |
@@ -140,6 +142,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /pr-tour                             # Live debug-session tour of newly written code
 /product-inspiration                # Get UI/feature inspiration
 /prop-drill orderData OrderTable    # Trace prop-drilling path
+/qa-video-evidence 42 --url http://localhost:3000  # Record a QA evidence video for PR #42
 /search what changed in React 19    # Iterative multi-tool research (Web + MCPs) until satisfied
 /skill-retro                         # Review the last skill run and apply supported fixes
 /skill-retro --review-only           # Show findings and proposed edits
