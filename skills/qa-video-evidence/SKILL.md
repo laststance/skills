@@ -21,34 +21,37 @@ Two passes:
 - Never put a password or token in `--text`, `doing`, `--mark` or the plan. All four are drawn on the video.
 - Sign in before `record`. Nothing before `record` is in the video.
 - One tab only. Popups and new tabs are not shown.
+- One run at a time on a machine. Every run uses the browser session `qa-video-evidence`, so two runs at once collide.
 - The video always renders. A failed check or a broken step becomes an `ng` or `skipped` result, never a stopped run.
 
 </essential_principles>
 
 ## CLI
 
-`<skill-dir>` is the folder that holds this file.
+`<skill-dir>` is the folder that holds this file. `QVE` holds the path of the script, not a command, so the same line works in bash and zsh.
 
 ```bash
-QVE="node <skill-dir>/scripts/qa-video-evidence.mjs"
+QVE="<skill-dir>/scripts/qa-video-evidence.mjs"
 ```
+
+Shell variables do not last from one tool call to the next. Set `QVE`, and `RUN` once you have it, at the top of every command block you run.
 
 | Command | Does |
 |---|---|
-| `$QVE doctor` | Checks Node ≥ 20, `playwright-cli`, `ffmpeg` + `ffprobe` with `libx264`, and `page.screencast`. Exit 1 with one line per missing item. |
-| `$QVE is-local <url>` | Exit 0 when the host resolves only to loopback addresses, else 1. |
-| `$QVE open --plan <file> --url <url> [--out <dir>]` | Checks the plan (exit 2, one line per violation), opens a 1280×800 browser session and prints the run folder. |
-| `$QVE pw --run <dir> -- <playwright-cli args>` | Runs a `playwright-cli` command in the session and writes no timeline event. For sign-in, exploring and verifying. |
-| `$QVE record --run <dir>` | Starts recording. |
-| `$QVE step --run <dir> <n>` | Starts step n (1-based). |
-| `$QVE doing --run <dir> "<text>"` | Sets the `今していること` line. |
-| `$QVE check --run <dir> <i> start\|pass\|fail [--note "<text>"]` | Sets the state of check i in the current step. |
-| `$QVE act --run <dir> --text "<text>" [--mark "<label>"] -- <playwright-cli args>` | Runs the command as an 操作 of the current step, at real speed. `--mark` draws an orange box and label on the target first. Exit code is the wrapped command's. |
-| `$QVE prep --run <dir> start\|end` | Marks setup that is not an 操作. |
-| `$QVE result --run <dir> <n> ok\|ng\|skipped [--note "<text>"]` | Sets the result of step n. |
-| `$QVE stop --run <dir>` | Stops recording and closes the session. |
-| `$QVE render --run <dir> [--lang ja\|en]` | Writes the mp4, `summary.json` and `hud-states.json`. |
-| `$QVE verify --run <dir>` | Checks the mp4 with `ffprobe` and writes `contact-sheet.jpg`. |
+| `node "$QVE" doctor` | Checks Node ≥ 20, `playwright-cli`, `ffmpeg` + `ffprobe` with `libx264`, and `page.screencast`. Exit 1 with one line per missing item. |
+| `node "$QVE" is-local <url>` | Exit 0 when the host resolves only to loopback addresses, else 1. |
+| `node "$QVE" open --plan <file> --url <url> [--out <dir>]` | Checks the plan (exit 2, one line per violation), opens a 1280×800 browser session and prints the run folder. |
+| `node "$QVE" pw --run <dir> -- <playwright-cli args>` | Runs a `playwright-cli` command in the session and writes no timeline event. For sign-in, exploring and verifying. |
+| `node "$QVE" record --run <dir>` | Starts recording. |
+| `node "$QVE" step --run <dir> <n>` | Starts step n (1-based). |
+| `node "$QVE" doing --run <dir> "<text>"` | Sets the `今していること` line. |
+| `node "$QVE" check --run <dir> <i> start\|pass\|fail [--note "<text>"]` | Sets the state of check i in the current step. |
+| `node "$QVE" act --run <dir> --text "<text>" [--mark "<label>"] -- <playwright-cli args>` | Runs the command as an 操作 of the current step, at real speed. `--mark` draws an orange box and label on the target first. Exit code is the wrapped command's. |
+| `node "$QVE" prep --run <dir> start\|end` | Marks setup that is not an 操作. |
+| `node "$QVE" result --run <dir> <n> ok\|ng\|skipped [--note "<text>"]` | Sets the result of step n. |
+| `node "$QVE" stop --run <dir>` | Stops recording and closes the session. |
+| `node "$QVE" render --run <dir> [--lang ja\|en]` | Writes the mp4, `summary.json` and `hud-states.json`. |
+| `node "$QVE" verify --run <dir>` | Checks the mp4 with `ffprobe` and writes `contact-sheet.jpg`. |
 
 `--mark` works with `click`, `dblclick`, `fill`, `hover`, `select`, `check`, `uncheck` and `drag`. With any other command `act` exits 2.
 
@@ -58,7 +61,7 @@ QVE="node <skill-dir>/scripts/qa-video-evidence.mjs"
 
 **Before any browser interaction**: invoke `/dnd` to load the drag-and-drop verification protocol. Required even when DnD is not yet known to be involved — ref-based `drag` returns false success on `dnd-kit` and similar libraries.
 
-Run `$QVE doctor`. On exit 1, report the lines it printed and stop.
+Run `node "$QVE" doctor`. On exit 1, report the lines it printed and stop.
 
 ### 2. Work out what to verify
 
@@ -74,7 +77,7 @@ A test plan from the caller, such as `/qa`, wins over all three.
 
 Use `--url`. Without it, look in the project docs. If they do not say, ask in chat.
 
-Run `$QVE is-local <url>`. If it exits 1 and the run changes data, ask once in chat before `record`.
+Run `node "$QVE" is-local <url>`. If it exits 1 and the run changes data, ask once in chat before `record`.
 
 ### 4. Write `plan.json`
 
@@ -83,28 +86,28 @@ Follow [references/plan-format.md](references/plan-format.md). Checks are outcom
 ### 5. Open the session
 
 ```bash
-RUN=$($QVE open --plan plan.json --url http://localhost:3000)
+RUN=$(node "$QVE" open --plan plan.json --url http://localhost:3000)
 ```
 
-Add `--out <dir>` when the caller named a folder. Sign in and reach the first screen with `$QVE pw`. None of it is recorded.
+Add `--out <dir>` when the caller named a folder. Sign in and reach the first screen with `node "$QVE" pw`. None of it is recorded.
 
 ### 6. Record
 
 ```bash
-$QVE record --run "$RUN"
+node "$QVE" record --run "$RUN"
 ```
 
 Then, for each step of the plan:
 
 ```bash
-$QVE step   --run "$RUN" 1
-$QVE doing  --run "$RUN" "Applying the coupon"
-$QVE check  --run "$RUN" 1 start
-$QVE pw     --run "$RUN" -- snapshot                                   # get fresh refs
-$QVE act    --run "$RUN" --text "Click Apply" --mark "Apply" -- click e12
-$QVE pw     --run "$RUN" -- snapshot                                   # verify with snapshot or eval
-$QVE check  --run "$RUN" 1 pass                                        # or: fail --note "<what you saw>"
-$QVE result --run "$RUN" 1 ok
+node "$QVE" step   --run "$RUN" 1
+node "$QVE" doing  --run "$RUN" "Applying the coupon"
+node "$QVE" check  --run "$RUN" 1 start
+node "$QVE" pw     --run "$RUN" -- snapshot                                   # get fresh refs
+node "$QVE" act    --run "$RUN" --text "Click Apply" --mark "Apply" -- click e12
+node "$QVE" pw     --run "$RUN" -- snapshot                                   # verify with snapshot or eval
+node "$QVE" check  --run "$RUN" 1 pass                                        # or: fail --note "<what you saw>"
+node "$QVE" result --run "$RUN" 1 ok
 ```
 
 - Only `act` plays at real speed. The time between two `act` calls is fast-forwarded under a badge, so take the time you need to verify.
@@ -120,9 +123,9 @@ $QVE result --run "$RUN" 1 ok
 ### 8. Stop, render, verify
 
 ```bash
-$QVE stop   --run "$RUN"
-$QVE render --run "$RUN"
-$QVE verify --run "$RUN"
+node "$QVE" stop   --run "$RUN"
+node "$QVE" render --run "$RUN"
+node "$QVE" verify --run "$RUN"
 ```
 
 Read `$RUN/contact-sheet.jpg`: one frame per step and the summary card. [references/hud-layout.md](references/hud-layout.md) says what each region should show.
