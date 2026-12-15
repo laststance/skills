@@ -18,6 +18,12 @@ The local scan is incomplete. Only completed observations are shown.
 - **example 1.0.0: synthetic security advisory** ([Source](https://github.com/advisories/GHSA-fixture-positive))
   Published: 2026-11-02T00:00:00.000Z; Updated: 2026-11-02T12:00:00.000Z. Related. A structured advisory target matches the recorded package identity. Check the version and origin in the local assessment.
 
+### Priority advisories for the chat report
+
+For each advisory, compare primary-source conditions with the observed installation. Include pending assessments in the chat report.
+
+- example 1.0.0: synthetic security advisory (Rated high or critical / Related installation recorded) [Source](https://github.com/advisories/GHSA-fixture-positive)
+
 ## Results for this Mac
 
 The inspected system was not modified. Matching affected conditions does not establish successful exploitation or data theft.
@@ -42,6 +48,18 @@ A non-affected assessment applies to the recorded version, distribution, advisor
 No assessment is listed in this group. Unassessed components remain in the coverage gaps.
 
 Assessment count: 1. [Complete evidence](evidence.json). A lockfile record does not prove installation or execution.
+
+### Editor and browser extension observations
+
+Assessment method: Extension source code was neither statically analyzed nor executed. Only installation metadata (extension ID, version, host and enablement) was read and compared against retrieved public vulnerability and malicious-distribution advisories. Installation records, enablement and retained versions are distinct observations; extensions without a matching advisory ID remain unassessed, and the installed inventory was not sent externally.
+
+#### Editor extensions and plugins
+
+No installation records were collected in this run. This does not establish absence or safety.
+
+#### Browser extensions
+
+No installation records were collected in this run. This does not establish absence or safety.
 
 ### Compromise indicators
 
@@ -74,6 +92,8 @@ No previous positive records or ongoing advisories outside the discovery window 
 | General | Retrieved in this run | 1 | 2026-11-03T00:00:00.000Z |  |
 
 ## Coverage gaps and limits
+
+Action guide: Items deferred by a limit resume automatically on the next normal run. Policy exclusions and provider retention limits require no user action. Check failed or unassessed items manually only when needed.
 
 | Area | Classification | Status | Count | Recorded basis |
 |---|---|---|---|---|

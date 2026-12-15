@@ -495,8 +495,8 @@ function extensionInventoryTables(inventory, findings, news, language, evidence)
   const groups = [[ja ? 'エディタ拡張・プラグイン' : 'Editor extensions and plugins', inventory.extensions || []],
     [ja ? 'ブラウザ拡張' : 'Browser extensions', inventory.browserExtensions || []]];
   const lines = [`### ${ja ? 'エディタ・ブラウザ拡張の確認結果' : 'Editor and browser extension observations'}`, '',
-    ja ? '導入記録・有効状態・残存版を区別しています。告知とのID一致がない拡張も未確認として表示します。拡張コードは実行せず、導入一覧を外部送信しません。'
-      : 'Installation records, enablement and retained versions are distinct observations. Extensions without a matching advisory ID remain unassessed. Extension code was not executed and the installed inventory was not sent externally.', ''];
+    ja ? '判定方法: 拡張のソースコード解析や実行は行わず、導入メタデータ（拡張ID・バージョン・ホスト等）のみを読み取り、取得済みの公開脆弱性・悪性配布告知に該当するバージョンが導入されていないかを照合しています。導入記録・有効状態・残存版を区別し、告知とのID一致がない拡張も未確認として表示します。導入一覧は外部送信しません。'
+      : 'Assessment method: Extension source code was neither statically analyzed nor executed. Only installation metadata (extension ID, version, host and enablement) was read and compared against retrieved public vulnerability and malicious-distribution advisories. Installation records, enablement and retained versions are distinct observations; extensions without a matching advisory ID remain unassessed, and the installed inventory was not sent externally.', ''];
   const editors = (inventory.applications || []).filter(isEditorApplication);
   if (editors.length) {
     lines.push(`#### ${ja ? 'エディタ本体' : 'Editor applications'}`, '',
@@ -629,7 +629,10 @@ export function renderReport(data) {
       : `- Installed-global origin exception: ${globalException} records. Their public origin has not been verified. Set queryUnknownGlobals=false to exclude these queries.`, '',
     `### ${t.affected}`, '', findingTable([...confirmed, ...affected].slice(0, 40), details.details || [], language), '',
     `### ${t.unaffected}`, '', findingTable(safe.slice(0, 40), details.details || [], language), '', t.negativeLimit, '',
-    `### ${t.uncertain}`, '', findingTable(unknown.slice(0, 40), details.details || [], language), '',
+    `### ${t.uncertain}`, '',
+    ...(unknown.length ? [ja ? '確認の目安: 機械判定で版を比較できなかった項目は、一次資料の修正版と導入版を見比べて対応要否を判断してください。検証ルールの期限超過はスキル側のルール更新事項であり、端末側では公式の最新更新有無を確認してください。'
+      : 'Review guide: When versions cannot be compared mechanically, compare the installed version against the fixed version in the primary advisory. Expired verification rules require updating the skill rule metadata; on this Mac, check the vendor release directly.', ''] : []),
+    findingTable(unknown.slice(0, 40), details.details || [], language), '',
     `${t.findingsCount}: ${findings.length}. ${evidence}. ${t.dependencyLimit}`, '',
     ...extensionInventoryTables(inventory, findings, match.newsAssessment || [], language, evidence), `### ${t.iocs}`, '');
   if (!(iocs.checks || []).length) lines.push(t.noIoc, '');
@@ -677,8 +680,12 @@ export function renderReport(data) {
   }
   lines.push(`## ${t.gaps}`, '');
   if (!gaps.length && !excluded.length) lines.push(t.noGaps, '');
-  else lines.push(`| ${ja ? '対象' : 'Area'} | ${t.category} | ${t.status} | ${t.count} | ${t.detail} |`, '|---|---|---|---|---|', ...[...gaps, ...excluded].map(entry =>
-    `| ${escapeReportText(entry.area)} | ${label(coverageKind(entry), language)} | ${label(entry.status, language)} | ${entry.count ?? ''}/${entry.total ?? ''} | ${coverageReason(entry, language)} |`), '');
+  else lines.push(
+    ja ? '対応の目安: 「上限による持越し」は通常の再実行で自動継続します。「方針上の対象外」や配信元の履歴制約は仕様上の境界であり作業不要です。「取得失敗」「未確認」のうち手動確認が必要な項目だけ個別に確認してください。'
+      : 'Action guide: Items deferred by a limit resume automatically on the next normal run. Policy exclusions and provider retention limits require no user action. Check failed or unassessed items manually only when needed.',
+    '',
+    `| ${ja ? '対象' : 'Area'} | ${t.category} | ${t.status} | ${t.count} | ${t.detail} |`, '|---|---|---|---|---|', ...[...gaps, ...excluded].map(entry =>
+      `| ${escapeReportText(entry.area)} | ${label(coverageKind(entry), language)} | ${label(entry.status, language)} | ${entry.count ?? ''}/${entry.total ?? ''} | ${coverageReason(entry, language)} |`), '');
   lines.push(`## ${t.actions}`, '');
   const actions = [];
   if (confirmed.length) actions.push(t.fixIoc);

@@ -461,3 +461,30 @@ test('English update and image evidence retains its limits without untranslated 
   assert.match(report.split('## Ongoing items')[1].split('## News by category')[0], /Ongoing reviewed item/);
   assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
 });
+
+test('uncertain findings and coverage gaps include action guides only when entries exist in Japanese and English', () => {
+  // Arrange
+  const populated = {
+    match: {
+      findings: [{ id: 'CVE-2026-9000', package: { name: 'certifi', ecosystem: 'PyPI' }, version: '2026.11.20', status: '可能性あり', reasonCode: 'package-range-unsupported' }],
+      coverage: [{ area: 'package-record-page', status: 'deferred', reasonCode: 'bounded-record-page' }],
+    },
+  };
+  // Act / Assert
+  for (const language of ['JA', 'EN']) {
+    const withEntries = renderReport({ locale: resolveLanguage({ explicit: language }), ...populated });
+    const empty = renderReport({ locale: resolveLanguage({ explicit: language }), match: { findings: [], coverage: [] } });
+    if (language === 'JA') {
+      assert.match(withEntries, /確認の目安: 機械判定で版を比較できなかった項目は/);
+      assert.match(withEntries, /対応の目安: 「上限による持越し」は通常の再実行で自動継続します/);
+      assert.doesNotMatch(empty, /確認の目安:/);
+      assert.doesNotMatch(empty, /対応の目安:/);
+    } else {
+      assert.match(withEntries, /Review guide: When versions cannot be compared mechanically/);
+      assert.match(withEntries, /Action guide: Items deferred by a limit resume automatically/);
+      assert.doesNotMatch(withEntries, /[\u3040-\u30ff\u3400-\u9fff]/);
+      assert.doesNotMatch(empty, /Review guide:/);
+      assert.doesNotMatch(empty, /Action guide:/);
+    }
+  }
+});

@@ -136,8 +136,12 @@ test('reports show every observed extension with explicit unknown enablement and
   // Assert
   assert.match(japanese, /エディタ拡張・プラグイン/);
   assert.match(japanese, /ブラウザ拡張/);
+  assert.match(japanese, /拡張のソースコード解析や実行は行わず/);
+  assert.match(japanese, /公開脆弱性・悪性配布告知に該当するバージョン/);
   assert.match(japanese, /example&#64;extension\.test/);
   assert.match(japanese, /未確認（取得済み告知にID一致なし）/);
+  assert.match(english, /Extension source code was neither statically analyzed nor executed/);
+  assert.match(english, /compared against retrieved public vulnerability and malicious-distribution advisories/);
   assert.match(english, /Unassessed; no ID match in retrieved advisories/);
   assert.match(english, /Disabled or non-selected version/);
   assert.match(english, /Unsupported editor/);
