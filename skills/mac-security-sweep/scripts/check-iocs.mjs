@@ -41,7 +41,7 @@ export async function checkIocs(inventory, options = {}) {
           const metadata = await context.io.inspect(target, { roots: [home] });
           add({ kind: 'path', value: target, matched: true, strong: false, reasonCode: 'ioc-path-present', evidenceKind: 'installed-metadata', modifiedAt: metadata.metadata.mtime.toISOString(), reason: '公式IOCのパスが存在。単独では内容・実行を確定しません。' });
 
-        } catch (error) { const status = readStatus(error); add({ kind: 'path', value: target, matched: status === 'absent' ? false : null, strong: false, status, reasonCode: status === 'absent' ? 'ioc-path-absent' : 'ioc-target-unreadable', reason: status === 'absent' ? 'パスは不在。' : '対象を安全に読み取れないため未確認。' }); if (status !== 'absent') { coverage.push({ area: 'ioc-path', status: 'partial' }); diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc')); } }
+        } catch (error) { const status = readStatus(error); add({ kind: 'path', value: target, matched: status === 'absent' ? false : null, strong: false, status, reasonCode: status === 'absent' ? 'ioc-path-absent' : 'ioc-target-unreadable', reason: status === 'absent' ? 'パスは不在。' : '対象を安全に読み取れないため未確認。' }); if (status !== 'absent') { coverage.push({ area: 'ioc-path', status: 'partial', ...(status === 'denied' ? { causes: ['denied'] } : {}) }); diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc')); } }
       }
       for (const ioc of rule.iocs.filter(item => item.type === 'sha256' && item.target === 'exact-file')) {
         const target = path.join(home, ioc.relativePath);
@@ -56,7 +56,7 @@ export async function checkIocs(inventory, options = {}) {
           const status = readStatus(error);
           add({ kind: 'sha256', value: target, matched: status === 'absent' ? false : null, strong: false, status,
             reasonCode: status === 'absent' ? 'ioc-path-absent' : 'ioc-target-unreadable' });
-          coverage.push({ area: 'ioc-exact-file', status: status === 'absent' ? 'complete' : 'partial', reasonCode: status === 'absent' ? 'ioc-path-absent' : 'ioc-target-unreadable' });
+          coverage.push({ area: 'ioc-exact-file', status: status === 'absent' ? 'complete' : 'partial', ...(status === 'denied' ? { causes: ['denied'] } : {}), reasonCode: status === 'absent' ? 'ioc-path-absent' : 'ioc-target-unreadable' });
           if (status !== 'absent') diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc'));
         }
       }
@@ -75,10 +75,10 @@ export async function checkIocs(inventory, options = {}) {
         if (extension.id?.toLowerCase() !== rule.extensionId?.toLowerCase() || typeof extension.path !== 'string') continue;
         const root = allowedExtensionRoots.find(candidate => within(candidate, extension.path));
         if (!root) { coverage.push({ area: `ioc-extension:${extension.editor}`, status: 'partial', reason: '許可された拡張rootの外は未読です。' }); continue; }
-        let found = 0, examined = 0, incomplete = false;
+        let found = 0, examined = 0, incomplete = false, denied = false;
         const queue = [{ directory: extension.path, depth: 0 }];
         try { await context.io.inspect(extension.path, { roots: [root] }); }
-        catch (error) { coverage.push({ area: `ioc-extension:${extension.editor}`, status: 'partial', reason: '拡張rootの実体を検証できません。' }); diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc')); continue; }
+        catch (error) { const status = readStatus(error); coverage.push({ area: `ioc-extension:${extension.editor}`, status: 'partial', ...(status === 'denied' ? { causes: ['denied'] } : {}), reason: '拡張rootの実体を検証できません。' }); diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc')); continue; }
         while (queue.length && examined < 3000 && !context.signal.aborted) {
           const { directory, depth } = queue.shift();
           try {
@@ -96,9 +96,9 @@ export async function checkIocs(inventory, options = {}) {
               const matched = rule.iocs.some(item => item.type === 'sha256' && item.target === 'extension-js' && item.value === hash);
               add({ kind: 'sha256', value: file, matched, strong: matched, evidenceKind: matched ? 'specific-ioc' : 'installed-metadata', reasonCode: 'ioc-extension-hash-compared', reason: '検証済みSHA-256と比較。ファイルの実行や過去の窃取は確認しません。' });
             }
-          } catch (error) { incomplete = true; diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc')); }
+          } catch (error) { incomplete = true; if (readStatus(error) === 'denied') denied = true; diagnostics.push(safeDiagnostic(error, 'IOC', 'ioc')); }
         }
-        coverage.push({ area: `ioc-extension:${extension.editor}:${extension.version}`, status: incomplete || queue.length || !found ? 'partial' : 'complete', count: found, examined });
+        coverage.push({ area: `ioc-extension:${extension.editor}:${extension.version}`, status: incomplete || queue.length || !found ? 'partial' : 'complete', ...(denied ? { causes: ['denied'] } : {}), count: found, examined });
       }
       await context.checkpoint({ stage: 'iocs', value: output });
     }

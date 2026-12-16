@@ -157,3 +157,15 @@ Codex/Claude Code/OpenClawで現SKILLと参照文書を読み、レビューだ�
 - 実機で確認したAzul JDKとPhpStorm同梱JBRは、各releaseの記載と、各実体のJavaランチャー・JVMライブラリのMach-Oヘッダーがarm64で一致した。VM・コンテナ・外部サーバーはこの確認の対象外。新規の全体巡回は実行せず、過去レポート・継続状態には書き込んでいない。
 - 既存のNode 26.13.1で通信を遮断した全回帰496件が成功し、失敗・スキップは0件。独立した架空の補足世代でも、CVEを省いた原稿を検出し、ARM64のJDKだけを対象外、CPU不明の同梱JBRを未確認とした日本語原稿で照合に成功した。
 - YAML構文、ローカル参照、Codex・Claude Codeから同じ実体を参照することを確認した。汎用quick_validateの既知の制限は前項のとおり。
+
+## 2026-12-16 パッチ適用状況・拡張CVE駆動表示・権限制限の要否判定
+
+- ネットワーク遮断preload付きの全回帰（Node 24.23.0）で **510件成功・失敗0・skip 0** を確認した。
+- 実機で保存済みの過去世代 `evidence.json`（読み取り専用・新規スキャンなし・既存state未変更）に対して `matchInventory`・`renderReport`・`validateTranslationContent`・`checkBriefing` をメモリ内で再評価し、次を確認した:
+  - `certifi 2026.11.20` が `2026.10.18（適用済み）`、`Werkzeug 3.1.7`（PEP 503 大文字小文字差 `werkzeug`）が `3.1.9（未適用・要更新）`＋`uv tool upgrade serena-agent` 提案として出力されること。
+  - 複数ブランチ修正版のある告知（例: Django 5.2系／6.0系）が導入ブランチに対応する修正版を判定し、未確認の修正版に対して誤った更新断定をしないこと。
+  - OpenJDK の優先告知に、対象メジャー一致の導入JDK（配布元・ビルド・CPU）を併記し、該当外メジャーを区別すること。
+  - 未スキャン・未一致のエディタ本体・拡張一覧ダンプを省略し、拡張CVE（例: `GHSA-9q2g-22gh-hmgg` / `coder.coder-remote`）のみ対象バージョン確認結果と複数公式ソース（公式アドバイザリ・CVE.org・NVD・VS Code Marketplace・Open VSX等）を提示すること。
+  - 今回の脆弱性確認に無関係な権限制限（例: `edge-extensions`, `brave-extensions`）では追加権限・手動コマンド不要と明示し、確認を実際に阻害する権限制限（対象拡張ホストやIOCの `EACCES`）がある場合のみ読み取り専用の確認コマンドと「問題あり／問題なし」の出力例を出力すること。
+  - `README.md` から解説動画と `docs/mac-security-sweep/` を削除し、他スキルと同一フォーマットへ揃えたこと。
+- 残る未検証: 新規ライブネットワーク巡回と、更新後 `SKILL.md` を読んだLLMによる新規チャットブリーフィング生成の通し評価は未実施。

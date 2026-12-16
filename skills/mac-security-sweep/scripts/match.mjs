@@ -9,7 +9,32 @@ import { SweepError, safeDiagnostic } from './diagnostics.mjs';
 const STATUSES = ['確定', '可能性高', '可能性あり', '影響なし'];
 const EXTENSION_ECOSYSTEMS = new Set(['VSCode', 'JetBrains', 'Zed', 'Chrome Web Store', 'Firefox Add-ons', 'Safari', 'BrowserExtension']);
 const NUMERIC_RANGE_ECOSYSTEMS = new Set(['npm', 'PyPI', 'crates.io', 'Go']);
-const VSCODE_EXTENSION_TEXT = /\b(?:vs\s*code|vscode|visual studio code|cursor)\s+extension\b/i;
+const ECOSYSTEM_ALIASES = Object.freeze({ pip: 'PyPI', rust: 'crates.io', go: 'Go', composer: 'Packagist', rubygems: 'RubyGems', maven: 'Maven', npm: 'npm', nuget: 'NuGet', erlang: 'Hex', actions: 'GitHub Actions', swift: 'SwiftURL' });
+const BROWSER_ALIASES = Object.freeze({ Chrome: 'chrome', chrome: 'chrome', Canary: 'chrome-canary', 'chrome-canary': 'chrome-canary', Edge: 'edge', edge: 'edge', Brave: 'brave', brave: 'brave', Firefox: 'firefox', firefox: 'firefox', Safari: 'safari', safari: 'safari', Zen: 'zen', zen: 'zen' });
+const VSCODE_EXTENSION_TEXT = /(?:\b(?:vs\s*code|vscode|visual studio code|cursor)\b[^.!?\n]{0,40}\bextension\b|\bextension\b[^.!?\n]{0,20}\bfor\s+(?:vs\s*code|vscode|visual studio code|cursor)\b)/i;
+
+/**
+ * Normalize shorthand ecosystem labels used by GitHub Advisory into canonical OSV ecosystem names.
+ * {@link matchInventory} and report formatters call this so PyPI/crates.io/Go records align consistently.
+ *
+ * @param ecosystem - Raw ecosystem identifier from an advisory or package record.
+ * @returns Canonical ecosystem name, or the original value when no alias applies.
+ */
+export function normalizeEcosystemName(ecosystem) {
+  return ECOSYSTEM_ALIASES[ecosystem] || ecosystem;
+}
+
+/**
+ * Normalize a browser host label (e.g. `Chrome`, `Canary`) to the canonical inventory host slug.
+ * {@link extensionCandidates}, {@link extensionHostCoverageAreas} and report formatters call this.
+ *
+ * @param value - Browser host name from an advisory or coverage record.
+ * @returns Canonical lowercase browser host slug, or null when unrecognized.
+ */
+export function normalizeBrowserHost(value) {
+  if (typeof value !== 'string') return null;
+  return BROWSER_ALIASES[value] || BROWSER_ALIASES[value.toLowerCase()] || null;
+}
 
 /**
  * Pure numeric final-release ecosystems where compareVersions matches ecosystem order.
@@ -24,16 +49,16 @@ function numericComparableEcosystem(ecosystem) {
 
 /**
  * Match package names using PEP 503 normalization for PyPI and exact equality elsewhere.
- * {@link classifyNews} and {@link matchInventory} call this to avoid missing PyPI casing/separator variants.
+ * {@link classifyNews}, {@link matchInventory} and report formatters call this to avoid missing PyPI casing/separator variants.
  *
- * @param ecosystem - Normalized package ecosystem name.
+ * @param ecosystem - Package ecosystem name (canonical or shorthand).
  * @param left - Observed package name.
  * @param right - Advisory target package name.
  * @returns True when both names identify the same package in the ecosystem.
  */
-function packageNameMatches(ecosystem, left, right) {
+export function packageNameMatches(ecosystem, left, right) {
   if (typeof left !== 'string' || typeof right !== 'string') return false;
-  if (ecosystem === 'PyPI') return left.toLowerCase().replace(/[-_.]+/g, '-') === right.toLowerCase().replace(/[-_.]+/g, '-');
+  if (normalizeEcosystemName(ecosystem) === 'PyPI') return left.toLowerCase().replace(/[-_.]+/g, '-') === right.toLowerCase().replace(/[-_.]+/g, '-');
   return left === right;
 }
 
@@ -134,9 +159,41 @@ function extensionCoverageComplete(inventory, editor) {
 }
 
 /** 既知の通常版とPortableだけを同じ製品へ写す。拡張判定と記事分類が呼ぶ。 @example editorIdentity('cursor-portable') */
-function editorIdentity(value) {
+export function editorIdentity(value) {
   const identities = { cursor: 'cursor', Cursor: 'cursor', 'cursor-portable': 'cursor', vscode: 'vscode', 'VS Code': 'vscode', 'vscode-portable': 'vscode', 'vscode-insiders': 'vscode-insiders', Insiders: 'vscode-insiders', zed: 'zed', Zed: 'zed', jetbrains: 'jetbrains', JetBrains: 'jetbrains' };
   return Object.hasOwn(identities, value) ? identities[value] : null;
+}
+
+/**
+ * Map a structured extension target or check to the exact inventory coverage areas that govern it.
+ * {@link extensionTargetCoverageComplete} and report permission/incomplete-host checks share this mapping.
+ *
+ * @param target - Extension target or check record with ecosystem and optional editor/browser host.
+ * @returns Canonical inventory coverage area names for the target's host(s).
+ */
+export function extensionHostCoverageAreas(target = {}) {
+  if (target.editor) {
+    const family = editorIdentity(target.editor);
+    if (family === 'vscode') return ['vscode-extensions', 'vscode-portable-extensions', 'portable-extensions'];
+    if (family === 'vscode-insiders') return ['vscode-insiders-extensions', 'portable-extensions'];
+    if (family === 'cursor') return ['cursor-extensions', 'cursor-portable-extensions', 'portable-extensions'];
+    if (family === 'zed') return ['zed-extensions'];
+    if (family === 'jetbrains') return ['jetbrains-profiles', 'jetbrains-extensions'];
+    return [];
+  }
+  if (target.browser) {
+    const browser = normalizeBrowserHost(target.browser);
+    return browser ? [`${browser}-extensions`] : [];
+  }
+  const byEcosystem = {
+    VSCode: ['vscode-extensions', 'vscode-insiders-extensions', 'cursor-extensions', 'vscode-portable-extensions', 'cursor-portable-extensions', 'portable-extensions'],
+    JetBrains: ['jetbrains-profiles', 'jetbrains-extensions'],
+    Zed: ['zed-extensions'],
+    'Chrome Web Store': ['chrome-extensions', 'chrome-canary-extensions'],
+    'Firefox Add-ons': ['firefox-extensions', 'zen-extensions'],
+    Safari: ['safari-extensions'],
+  };
+  return byEcosystem[target.ecosystem] || [];
 }
 
 /**
@@ -159,10 +216,9 @@ function extensionCandidates(inventory, target) {
       && editors[target.ecosystem].includes(editorIdentity(extension.editor))
       && (!target.editor || editorIdentity(target.editor) !== null && editorIdentity(extension.editor) === editorIdentity(target.editor)));
   }
-  const aliases = { Chrome: 'chrome', Canary: 'chrome-canary', Edge: 'edge', Brave: 'brave', Firefox: 'firefox', Safari: 'safari', Zen: 'zen' };
-  const browser = aliases[target.browser] || target.browser;
+  const browser = normalizeBrowserHost(target.browser);
   const defaults = { 'Chrome Web Store': ['chrome', 'chrome-canary'], 'Firefox Add-ons': ['firefox', 'zen'], Safari: ['safari'] };
-  const hosts = browser ? [browser] : defaults[target.ecosystem] || [];
+  const hosts = browser ? [browser] : target.browser ? [] : defaults[target.ecosystem] || [];
   // Browser IDs are opaque and case-sensitive; names and Chromium compatibility are insufficient.
   return (inventory.browserExtensions || []).filter(extension => extension.id === target.name && hosts.includes(extension.browser));
 }
@@ -182,8 +238,8 @@ function extensionTargetCoverageComplete(inventory, target) {
     const hosts = target.editor ? [target.editor] : { VSCode: ['vscode', 'vscode-insiders', 'cursor'], Zed: ['zed'], JetBrains: ['jetbrains'] }[target.ecosystem];
     return hosts.every(host => extensionCoverageComplete(inventory, host));
   }
-  const aliases = { Chrome: 'chrome', Canary: 'chrome-canary', Edge: 'edge', Brave: 'brave', Firefox: 'firefox', Safari: 'safari', Zen: 'zen' };
-  const hosts = target.browser ? [aliases[target.browser] || target.browser]
+  const normalizedBrowser = normalizeBrowserHost(target.browser);
+  const hosts = target.browser ? (normalizedBrowser ? [normalizedBrowser] : [])
     : { 'Chrome Web Store': ['chrome', 'chrome-canary'], 'Firefox Add-ons': ['firefox', 'zen'], Safari: ['safari'] }[target.ecosystem] || [];
   // A successful package extraction says nothing about browser profile coverage.
   return hosts.length > 0 && hosts.every(host => {
@@ -202,7 +258,9 @@ function extensionTargetCoverageComplete(inventory, target) {
  * @example
  * const assessed = matchExtensionAdvisories(inventory, news);
  */
-function matchExtensionAdvisories(inventory, news) {
+function matchExtensionAdvisories(inventory = {}, news = {}) {
+  inventory = inventory || {};
+  news = news || {};
   const findings = [], seen = new Set();
   const checkMap = new Map();
   const checkPriority = { affected: 0, 'unassessed-installed': 1, patched: 2, 'outside-range': 3, 'coverage-incomplete': 4, 'not-installed': 5 };
@@ -507,7 +565,7 @@ function classifyNews(item, inventory, packages, packageCoverage = []) {
     ...(inventory.extensions || []).flatMap(extension => [isQualifiedExtensionId(extension.id) ? extension.id : null, { cursor: 'Cursor', vscode: 'VS Code' }[editorIdentity(extension.editor)]]),
     ...(inventory.browserExtensions || []).map(extension => isQualifiedExtensionId(extension.id) ? extension.id : null),
     ...(inventory.host?.osVersion ? ['macOS', 'Apple'] : []),
-  ].filter(value => typeof value === 'string' && value.length >= 3 && !/^(?:code|connect|key|three|phone|apps|open|read|when|which|long)$/i.test(value));
+  ].filter(value => typeof value === 'string' && value.length >= 3 && !/^(?:code|connect|key|three|phone|apps|open|read|when|which|long|console|mail|passwords|developer|notes|music|books|photos|clock|weather|stocks|home|maps|news|tips|calendar|contacts|reminders|messages|preview|finder|terminal|dictionary|calculator|chess|freeform|journal|shortcuts|podcasts|translate|feedback)$/i.test(value));
   const corpus = [item.title, item.summary, ...(item.products || []).map(product => typeof product === 'string' ? product : product.name)].join(' ').toLowerCase();
   // Retain other-platform news for the briefing without assigning it to this Mac.
   if (/chrome.*(?:android|ios|chromeos)|chromeos.*update/i.test(item.title || '') || /^(?:iOS|iPadOS|watchOS|tvOS)\b/i.test(item.title || '')) return { ...base,
@@ -515,7 +573,7 @@ function classifyNews(item, inventory, packages, packageCoverage = []) {
   const escapedName = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const matched = [...new Set(identities.filter(identity => new RegExp(`(^|[^a-z0-9])${escapedName(identity)}([^a-z0-9]|$)`, 'i').test(corpus)))].slice(0, 8);
   const packageMentions = packages.filter(pkg => new RegExp(`(?:npm|pypi|package|パッケージ)\\s+[\\x60'"]?${escapedName(pkg.name)}(?:[\\x60'"\\s@]|$)`, 'i').test(corpus)).map(pkg => pkg.name);
-  const browserCandidate = (inventory.browserExtensions || []).length > 0 && /browser extensions?|chrome extensions?|searchjacked|ブラウザ拡張|検索.*乗っ取/i.test(corpus);
+  const browserCandidate = (inventory.browserExtensions || []).length > 0 && /(?:browser|chrome|firefox|safari|edge)\s+(?:extensions?|add-ons?)|searchjacked|ブラウザ拡張|検索.*乗っ取/i.test(corpus);
   const candidate = !matched.length && (packageMentions.length > 0 || browserCandidate);
   const summaryOnly = matched.length > 0 && matched.every(value => !(item.title || '').toLowerCase().includes(value.toLowerCase()));
   const complete = (inventory.coverage || []).length > 0 && assessmentStatus(inventory.coverage) !== 'partial';
@@ -534,7 +592,9 @@ function classifyNews(item, inventory, packages, packageCoverage = []) {
  * @example
  * matchInventory(inventory, news, { rules: { rules: [] } });
  */
-export function matchInventory(inventory, news, { packages = {}, rules = {}, iocEvidence = {}, advisoryDetails = {}, now = new Date() } = {}) {
+export function matchInventory(inventory = {}, news = {}, { packages = {}, rules = {}, iocEvidence = {}, advisoryDetails = {}, now = new Date() } = {}) {
+  inventory = inventory || {};
+  news = news || {};
   let findings = (Array.isArray(rules) ? rules : rules.rules || []).map(rule => matchRule(inventory, rule, iocEvidence));
   const extensionAssessment = matchExtensionAdvisories(inventory, news);
   findings.push(...extensionAssessment.findings);
@@ -543,20 +603,24 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
     const detail = (advisoryDetails.details || []).find(entry => entry.id === hit.id);
     if (detail?.withdrawn) continue;
     const kind = advisoryKind({ ...hit, advisoryType: detail?.advisoryType || hit.advisoryType });
+    const hitEcosystem = normalizeEcosystemName(hit.package?.ecosystem);
+    const detailFixed = [...new Set((detail?.fixed || [])
+      .filter(value => packageNameMatches(hitEcosystem, value.name, hit.package?.name)
+        && (!value.ecosystem || normalizeEcosystemName(value.ecosystem) === hitEcosystem))
+      .map(value => value.version).filter(Boolean))].join(', ') || undefined;
     findings.push({ id: `${hit.id}:${hit.package?.ecosystem}:${hit.package?.name}:${hit.version}`,
       advisoryId: hit.id, aliases: [...new Set([...(hit.aliases || []), ...(detail?.aliases || [])])], title: `${hit.package?.name} ${hit.version} — ${hit.id}`, status: '可能性高',
       reason: kind === 'malware' ? '悪性配布として公表された版と記録が一致。入手元・実物・実行痕跡を優先確認。実行・窃取は未確定'
         : 'OSV がロックまたはグローバル記録のパッケージ版を影響範囲と判定。実際のインストール・実行・到達可能性・攻撃 IOC は未確認',
       evidence: (hit.evidence || []).map(location => `scan-packages.mjs / OSV querybatch: ${location}`),
       sources: [hit.sourceUrl || `https://osv.dev/vulnerability/${encodeURIComponent(hit.id)}`],
-      package: hit.package, version: hit.version, queriedAt: hit.queriedAt, queryComplete: hit.queryComplete, historyScope: hit.historyScope, reasonCode: kind === 'malware' ? 'package-malicious-record' : 'package-osv-affected', advisoryType: kind, incident: kind === 'malware',
+      package: hit.package, version: hit.version, ...(detailFixed ? { fixed: detailFixed } : {}), queriedAt: hit.queriedAt, queryComplete: hit.queryComplete, historyScope: hit.historyScope, reasonCode: kind === 'malware' ? 'package-malicious-record' : 'package-osv-affected', advisoryType: kind, incident: kind === 'malware',
       severity: normalizeSeverity(detail?.severity || hit.severity, 'OSV'), severityEvidence: detail?.severityEvidence || hit.severityEvidence || [], impact: assessPackageImpact(hit), occurrences: hit.occurrences || [], knownExploited: detail?.knownExploited || false, modified: hit.modified, localEvidence: hit.evidence || [],
       installationEvidence: hit.installationEvidence || [], projectActive: projectIsActive(hit.evidence, inventory.executionContexts),
       scope: evidenceScope(hit.evidence || [], inventory) });
   }
   const packageList = packages.packages || inventory.globalPackages || [];
-  const ecosystemNames = { pip: 'PyPI', rust: 'crates.io', go: 'Go', composer: 'Packagist', rubygems: 'RubyGems', maven: 'Maven', npm: 'npm', swift: 'SwiftURL' };
-  const existing = new Set(findings.map(finding => `${finding.advisoryId}:${finding.package?.ecosystem}:${finding.package?.name}:${finding.version}`));
+  const existing = new Set(findings.map(finding => `${finding.advisoryId}:${normalizeEcosystemName(finding.package?.ecosystem)}:${finding.package?.name}:${finding.version}`));
   const exclusions = [];
   // 構造化 Advisory だけを版照合し、記事の自然言語から自動で影響範囲を推測しない。
   for (const item of [...(news.historicalAdvisories || []), ...(news.items || [])]) {
@@ -564,14 +628,14 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
     // Group multiple affected ranges for the same package inside one advisory so they combine as a union.
     const groupedAffected = new Map();
     for (const affected of item.affected || []) {
-      const ecosystem = ecosystemNames[affected.ecosystem] || affected.ecosystem;
+      const ecosystem = normalizeEcosystemName(affected.ecosystem);
       if (EXTENSION_ECOSYSTEMS.has(ecosystem)) continue;
       const groupKey = `${ecosystem}:${ecosystem === 'PyPI' ? String(affected.name || '').toLowerCase().replace(/[-_.]+/g, '-') : affected.name}`;
       if (!groupedAffected.has(groupKey)) groupedAffected.set(groupKey, { ecosystem, name: affected.name, entries: [] });
       groupedAffected.get(groupKey).entries.push(affected);
     }
     for (const { ecosystem, name, entries } of groupedAffected.values()) {
-      const candidates = packageList.filter(pkg => packageNameMatches(ecosystem, pkg.name, name) && pkg.ecosystem === ecosystem);
+      const candidates = packageList.filter(pkg => packageNameMatches(ecosystem, pkg.name, name) && normalizeEcosystemName(pkg.ecosystem) === ecosystem);
       for (const pkg of candidates) {
         const key = `${item.id}:${ecosystem}:${pkg.name}:${pkg.version}`;
         // Evaluate reviewed pure-numeric final-release ranges for npm, PyPI, crates.io and Go; distro/JDK/Ruby stay unassessed.
@@ -581,11 +645,13 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
         const affectedVersion = outcomes.includes(true) ? true : outcomes.length > 0 && outcomes.every(value => value === false) ? false : null;
         const fixedList = [...new Set(entries.map(entry => entry.fixed).filter(Boolean))];
         const fixedText = fixedList.join(', ') || null;
+        const matchedFixedList = [...new Set(entries.filter((_, index) => outcomes[index] === true).map(entry => entry.fixed).filter(Boolean))];
+        const activeFixedText = (matchedFixedList.length ? matchedFixedList : fixedList).join(', ') || null;
         const rangeLabels = entries.map(entry => entry.range || JSON.stringify(entry.versions)).join(' || ');
         if (affectedVersion === false) {
           const ids = new Set([item.id, ...(item.aliases || [])]);
           exclusions.push({ ids, ecosystem, name: pkg.name, version: pkg.version, source: item.url });
-          const conflict = findings.filter(finding => packageNameMatches(ecosystem, finding.package?.name, pkg.name) && finding.package?.ecosystem === ecosystem && finding.version === pkg.version
+          const conflict = findings.filter(finding => packageNameMatches(ecosystem, finding.package?.name, pkg.name) && normalizeEcosystemName(finding.package?.ecosystem) === ecosystem && finding.version === pkg.version
             && [finding.advisoryId, ...(finding.aliases || [])].some(id => ids.has(id)) && ['可能性高', '確定'].includes(finding.status));
           for (const finding of conflict) {
             finding.status = finding.status === '確定' ? '確定' : '可能性あり'; finding.conflictingEvidence = true;
@@ -594,15 +660,19 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
           }
           // Record non-malware structured exclusions as explicit patched/outside-range assessments when no conflict exists.
           if (!conflict.length && advisoryKind(item) !== 'malware' && !existing.has(key)) {
-            const fixedReached = fixedList.length > 0 && fixedList.some(version => { const cmp = compareVersions(pkg.version, version); return cmp !== null && cmp >= 0; });
+            const appliedFixed = fixedList.filter(version => { const cmp = compareVersions(pkg.version, version); return cmp !== null && cmp >= 0; });
+            const fixedReached = appliedFixed.length > 0;
+            // Report the highest fixed version <= installed version so multi-branch advisories do not claim an unrelated newer branch is applied.
+            const highestApplied = appliedFixed.sort((a, b) => compareVersions(b, a) || 0)[0];
+            const reportedFixed = fixedReached ? highestApplied : fixedText;
             findings.push({ id: key, advisoryId: item.id, aliases: item.aliases || [], title: `${pkg.name} ${pkg.version} — ${item.id}`,
               status: '影響なし', reasonCode: fixedReached ? 'fixed-version' : 'version-not-affected',
               historyScope: 'fetched-structured-advisories', assessmentBasis: 'structured-advisory-range',
               reason: fixedReached
-                ? `導入版（${pkg.version}）は修正版（${fixedText}）適用済み。記載したバージョン・配布元・告知の範囲での判定であり、他の告知や過去の実行は別確認。`
+                ? `導入版（${pkg.version}）は修正版（${reportedFixed}）適用済み。記載したバージョン・配布元・告知の範囲での判定であり、他の告知や過去の実行は別確認。`
                 : `導入版（${pkg.version}）はこの告知の影響範囲外。記載したバージョン・配布元・告知の範囲での判定であり、他の告知や過去の実行は別確認。`,
               evidence: (Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence || 'グローバル一覧']).map(location => `scan-packages.mjs: ${location}; range=${rangeLabels}`),
-              sources: [item.url].filter(Boolean), package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: fixedText,
+              sources: [item.url].filter(Boolean), package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: reportedFixed,
               advisoryType: advisoryKind(item), incident: false, severity: normalizeSeverity(item.severity, item.source), severityEvidence: item.severityEvidence || [],
               impact: assessPackageImpact(pkg), occurrences: pkg.occurrences || [],
               localEvidence: Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean),
@@ -618,7 +688,7 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
           const found = findings.find(finding => finding.id === key);
           if (found && advisoryKind(item) === 'malware') { found.incident = true; found.advisoryType = 'malware'; found.reason = '公開された悪性配布の版と記録が一致。入手元・実物・実行痕跡を優先確認。実行・窃取は未確定'; }
           if (found && item.severity) found.severity = item.severity;
-          if (found && !found.fixed && fixedText) found.fixed = fixedText;
+          if (found && !found.fixed && activeFixedText) found.fixed = activeFixedText;
           if (found) { found.aliases = [...new Set([...(found.aliases || []), ...(item.aliases || [])])]; found.sources = [...new Set([...found.sources, item.url].filter(Boolean))]; found.severityEvidence = [...(found.severityEvidence || []), ...(item.severityEvidence || [])]; }
           continue;
         }
@@ -627,7 +697,7 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
           reason: contradicting.length ? '同じ告知・版について情報源の判定が競合。影響ありの証拠を保持し、無影響とは判定しません。' : affectedVersion === true ? advisoryKind(item) === 'malware' ? 'GitHubの悪性配布告知の版と記録が一致。入手元・実物・実行痕跡を優先確認。実行・窃取は未確定'
             : '構造化 GitHub Advisory の影響範囲とローカルの固定版が一致。実行・攻撃の確認ではない' : '製品は一致するが、この影響範囲の構文または版を安全に比較できない',
           evidence: (Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence || 'グローバル一覧']).map(location => `scan-packages.mjs: ${location}; range=${rangeLabels}`),
-          sources: [...new Set([item.url, ...contradicting.map(entry => entry.source)].filter(Boolean))], package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: fixedText,
+          sources: [...new Set([item.url, ...contradicting.map(entry => entry.source)].filter(Boolean))], package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: activeFixedText,
           advisoryType: advisoryKind(item), incident: advisoryKind(item) === 'malware', severity: normalizeSeverity(item.severity, item.source), severityEvidence: item.severityEvidence || [], impact: assessPackageImpact(pkg), occurrences: pkg.occurrences || [],
           localEvidence: Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean),
           installationEvidence: pkg.installationEvidence || [], projectActive: projectIsActive(Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean), inventory.executionContexts),
@@ -688,7 +758,8 @@ function consolidateFindings(groups) {
         : finding.advisoryId ? `${group.id}:${finding.package?.ecosystem || ''}:${finding.package?.name || ''}:${finding.version || ''}` : finding.id;
       const prior = targets.get(key);
       if (!prior) { targets.set(key, { ...finding, id: key, advisoryId: finding.advisoryId ? group.id : undefined, aliases: group.advisoryIds }); continue; }
-      if (STATUSES.indexOf(finding.status) < STATUSES.indexOf(prior.status)) { prior.status = finding.status; prior.reason = finding.reason; prior.reasonCode = finding.reasonCode; if (finding.assessmentBasis === 'extension-advisory') prior.fixed = finding.fixed; }
+      if (STATUSES.indexOf(finding.status) < STATUSES.indexOf(prior.status)) { prior.status = finding.status; prior.reason = finding.reason; prior.reasonCode = finding.reasonCode; if (finding.fixed) prior.fixed = finding.fixed; }
+      else if (!prior.fixed && finding.fixed) prior.fixed = finding.fixed;
       for (const field of ['sources', 'evidence', 'localEvidence']) prior[field] = [...new Set([...(prior[field] || []), ...(finding[field] || [])])];
       prior.occurrences = [...(prior.occurrences || []), ...(finding.occurrences || [])];
       prior.installationEvidence = [...(prior.installationEvidence || []), ...(finding.installationEvidence || [])];

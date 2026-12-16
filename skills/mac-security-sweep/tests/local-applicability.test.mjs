@@ -389,3 +389,66 @@ test('crates.ioとGoの純粋数値版および同一告知内の複数影響範
   assert.deepEqual(reversed.findings.find(row => row.package?.name === 'multi-pkg').status, '可能性高');
   assert.equal(first.findings.find(row => row.package?.name === 'multi-pkg').conflictingEvidence, false);
 });
+
+test('複数ブランチ修正版のある告知は該当ブランチの修正版を報告し未定義ニュース入力でも例外を投げない', () => {
+  // Arrange
+  const advisory = {
+    id: 'GHSA-django-multi', aliases: ['CVE-2026-88801'], needsReview: false,
+    url: 'https://github.com/advisories/GHSA-django-multi',
+    affected: [
+      { ecosystem: 'pip', name: 'Django', range: '>= 5.2, < 5.2.20', fixed: '5.2.20' },
+      { ecosystem: 'pip', name: 'Django', range: '>= 6.0, < 6.0.11', fixed: '6.0.11' },
+    ],
+  };
+  const checkVersion = version => matchInventory({}, { items: [advisory] }, {
+    packages: { packages: [{ name: 'django', ecosystem: 'PyPI', version, evidence: ['/fixture/django'] }] },
+    now: new Date(NOW),
+  }).findings[0];
+  // Act
+  const below = checkVersion('4.2.0');
+  const vuln52 = checkVersion('5.2.10');
+  const patched52 = checkVersion('5.2.21');
+  const patched60 = checkVersion('6.0.12');
+  const emptyNews = matchInventory({}, undefined);
+  // Assert
+  assert.equal(below.status, '影響なし');
+  assert.equal(below.reasonCode, 'version-not-affected');
+  assert.equal(vuln52.status, '可能性高');
+  assert.equal(vuln52.fixed, '5.2.20');
+  assert.equal(patched52.status, '影響なし');
+  assert.equal(patched52.reasonCode, 'fixed-version');
+  assert.equal(patched52.fixed, '5.2.20');
+  assert.equal(patched60.status, '影響なし');
+  assert.equal(patched60.reasonCode, 'fixed-version');
+  assert.equal(patched60.fixed, '6.0.11');
+  assert.deepEqual(emptyNews.findings, []);
+});
+
+test('macOSの汎用アプリ名だけでCitrixやExchangeの記事を関連扱いせずFirefox拡張記事は候補に保持する', () => {
+  // Arrange
+  const inventory = {
+    applications: [
+      { name: 'Console', bundleId: 'com.apple.Console' },
+      { name: 'Mail', bundleId: 'com.apple.mail' },
+      { name: 'Passwords', bundleId: 'com.apple.Passwords' },
+      { name: 'Developer', bundleId: 'developer.apple.wwdc-Release' },
+    ],
+    browserExtensions: [{ browser: 'zen', id: 'example@addon.test', version: '1.0.0' }],
+    coverage: [{ area: 'applications', status: 'complete' }],
+  };
+  const news = { items: [
+    { id: 'citrix-story', title: 'Citrix Patches Critical NetScaler Flaws', summary: 'Admin console allows RCE.' },
+    { id: 'exchange-story', title: 'Microsoft Exchange Server XSS', summary: 'Web mail component affected.' },
+    { id: 'firefox-ext-story', title: '19 Malicious Firefox Add-ons Steal Banking Credentials', summary: 'Browser add-ons.' },
+  ] };
+  // Act
+  const result = matchInventory(inventory, news);
+  const byId = id => result.newsAssessment.find(item => item.id === id);
+  // Assert
+  assert.equal(byId('citrix-story').relevance, '関係なし');
+  assert.deepEqual(byId('citrix-story').matchedProducts, []);
+  assert.equal(byId('exchange-story').relevance, '関係なし');
+  assert.deepEqual(byId('exchange-story').matchedProducts, []);
+  assert.equal(byId('firefox-ext-story').relevance, '確認候補');
+  assert.equal(byId('firefox-ext-story').reasonCode, 'news-text-candidate');
+});

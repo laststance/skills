@@ -6,7 +6,7 @@ import * as registry from './source-registry.mjs';
 import { SOURCE_REFERENCE_HOSTS } from './source-request-policy.mjs';
 import { isEditorApplication } from './extension-metadata.mjs';
 import { assessedNews, newsIdentifiers, selectBriefingAdvisories } from './briefing.mjs';
-import { compareVersions, isQualifiedExtensionId } from './match.mjs';
+import { compareVersions, editorIdentity, extensionHostCoverageAreas, isQualifiedExtensionId, normalizeBrowserHost, normalizeEcosystemName, packageNameMatches } from './match.mjs';
 
 const TEXT = Object.freeze({
   ja: {
@@ -94,7 +94,7 @@ const REPORT_REFERENCE_HOSTS = new Set([...SOURCE_REFERENCE_HOSTS, 'osv.dev', 'n
   'chromereleases.googleblog.com', 'nodejs.org', 'www.mozilla.org', 'www.openssl.org', 'openssl-library.org', 'www.php.net', 'www.ruby-lang.org',
   'openjdk.org', 'www.oracle.com', 'www.docker.com', 'docs.docker.com', 'security-tracker.debian.org', 'www.debian.org', 'ubuntu.com',
   'access.redhat.com', 'secdb.alpinelinux.org', 'alpinelinux.org', 'www.kernel.org', 'www.cisa.gov', 'blogs.jpcert.or.jp', 'www.microsoft.com',
-  'imagemagick.org', 'www.electronjs.org', 'brew.sh', 'docs.brew.sh']);
+  'imagemagick.org', 'www.electronjs.org', 'brew.sh', 'docs.brew.sh', 'marketplace.visualstudio.com', 'open-vsx.org', 'chromewebstore.google.com']);
 
 /**
  * Render external values as literal Markdown text without HTML, headings or table injection.
@@ -128,7 +128,9 @@ export function safeSourceUrl(value) {
       && [...url.searchParams.keys()].length === 1 && /^CVE-\d{4}-\d{4,}$/.test(url.searchParams.get('field_cve') || '');
     const cveRecord = url.hostname === 'www.cve.org' && url.pathname === '/CVERecord' && !url.hash
       && [...url.searchParams.keys()].length === 1 && /^CVE-\d{4}-\d{4,10}$/.test(url.searchParams.get('id') || '');
-    if (url.search && !cisaFilter && !cveRecord) return null;
+    const vsMarketplace = url.hostname === 'marketplace.visualstudio.com' && url.pathname === '/items' && !url.hash
+      && [...url.searchParams.keys()].length === 1 && /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(url.searchParams.get('itemName') || '');
+    if (url.search && !cisaFilter && !cveRecord && !vsMarketplace) return null;
     return url.href.replace(/[()[\]*_!]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
   } catch { return null; }
 }
@@ -227,6 +229,45 @@ function findingReason(finding, language) {
   return escapeReportText(base);
 }
 
+const SAFE_PKG_TOKEN = /^(?!-)(?!.*\.\.)[A-Za-z0-9@._/-]{1,120}$/;
+const SAFE_TOOL_TOKEN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._-]{1,80}$/;
+const SAFE_VERSION_TOKEN = /^v?\d+(?:\.\d+){1,3}$/;
+const SAFE_EXT_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+const SAFE_STORE_ID = /^[a-p]{32}$/;
+
+/**
+ * Resolve deduplicated fixed versions for a finding using ecosystem- and PEP 503-aware matching.
+ * {@link findingTable}, {@link priorityPatchNote} and {@link proposedUpgradeSummary} call this.
+ *
+ * @param finding - Local assessment record.
+ * @param details - Enriched advisory details fetched from OSV.
+ * @returns Comma-separated unique fixed versions, or empty string when unknown.
+ */
+function fixedVersionFor(finding, details) {
+  if (finding.fixed) return [...new Set(String(finding.fixed).split(',').map(value => value.trim()).filter(Boolean))].join(', ');
+  const ecosystem = normalizeEcosystemName(finding.package?.ecosystem);
+  return [...new Set((detailFor(finding, details)?.fixed || [])
+    .filter(value => packageNameMatches(ecosystem, value.name, finding.package?.name)
+      && (!value.ecosystem || normalizeEcosystemName(value.ecosystem) === ecosystem))
+    .map(value => value.version).filter(Boolean))].join(', ');
+}
+
+/**
+ * Check whether an observed version has reached at least one numeric fixed version in a comma-separated list.
+ * {@link fixedStatusText} and {@link priorityPatchNote} call this so multi-branch fixed strings compare safely.
+ *
+ * @param version - Installed version string.
+ * @param fixed - Single or comma-separated fixed-version string.
+ * @returns True when installed version is >= at least one numeric fixed version.
+ */
+function fixedVersionApplied(version, fixed) {
+  if (typeof version !== 'string' || typeof fixed !== 'string' || !fixed.trim()) return false;
+  return fixed.split(',').map(value => value.trim()).some(candidate => {
+    const cmp = compareVersions(version, candidate);
+    return cmp !== null && cmp >= 0;
+  });
+}
+
 /**
  * Format the fixed-version column with explicit patch status (applied vs. unpatched vs. outside range).
  * {@link findingTable} calls this so readers immediately see whether a fix is already installed.
@@ -241,7 +282,7 @@ function fixedStatusText(finding, fixed, language) {
   const safeFixed = fixed ? escapeReportText(fixed) : '';
   if (finding.status === '影響なし') {
     const applied = Boolean(fixed) && (['fixed-version', 'security-release-reached', 'rule-version-not-affected'].includes(finding.reasonCode)
-      || finding.reasonCode === 'extension-version-outside-range' && (() => { const cmp = compareVersions(finding.version, fixed); return cmp !== null && cmp >= 0; })());
+      || finding.reasonCode === 'extension-version-outside-range' && fixedVersionApplied(finding.version, fixed));
     if (applied) return ja ? `${safeFixed}（適用済み）` : `${safeFixed} (applied)`;
     if (fixed && ['version-not-affected', 'extension-version-outside-range'].includes(finding.reasonCode)) {
       return ja ? `${safeFixed}（影響範囲外）` : `${safeFixed} (outside affected range)`;
@@ -255,41 +296,197 @@ function fixedStatusText(finding, fixed, language) {
 }
 
 /**
- * Summarize local patch status for a priority advisory when matching local findings exist.
+ * Derive a strictly sanitized, proposal-only upgrade or removal command from local evidence paths.
+ * {@link proposedUpgradeSummary} and {@link extensionInventoryTables} call this without executing anything.
+ *
+ * @param finding - Affected local finding record.
+ * @param fixed - Deduplicated fixed-version string, if known.
+ * @returns Command descriptor `{ command, action: 'upgrade' | 'remove' }`, or null when environment is ambiguous.
+ */
+function proposedUpgradeCommand(finding, fixed) {
+  const evidence = [...(finding.localEvidence || []), ...(finding.installationEvidence || []).map(item => item?.path)].filter(value => typeof value === 'string');
+  const firstNumericFixed = String(fixed || '').split(',').map(value => value.trim()).find(value => SAFE_VERSION_TOKEN.test(value)) || null;
+  if (finding.assessmentBasis === 'extension-advisory' && typeof finding.product === 'string') {
+    const parsed = /^([a-z0-9-]+)(?:\s*\/[^:]+)?:\s*(\S+)$/i.exec(finding.product);
+    const host = parsed && editorIdentity(parsed[1]);
+    const extId = parsed?.[2];
+    if ((host === 'vscode' || host === 'cursor') && extId && SAFE_EXT_TOKEN.test(extId)) {
+      const cli = host === 'cursor' ? 'cursor' : 'code';
+      if (!finding.incident && firstNumericFixed) return { command: `${cli} --install-extension ${extId}@${firstNumericFixed}`, action: 'upgrade' };
+      return { command: `${cli} --uninstall-extension ${extId}`, action: 'remove' };
+    }
+    return null;
+  }
+  if (finding.assessmentBasis === 'homebrew-advisory' || String(finding.id || '').startsWith('homebrew:')) {
+    const formula = finding.product || finding.package?.name;
+    if (typeof formula === 'string' && SAFE_TOOL_TOKEN.test(formula)) return { command: `brew upgrade ${formula}`, action: 'upgrade' };
+    return null;
+  }
+  const ecosystem = normalizeEcosystemName(finding.package?.ecosystem);
+  const pkgName = finding.package?.name;
+  if (!pkgName || !SAFE_PKG_TOKEN.test(pkgName) || finding.incident) return null;
+  for (const location of evidence) {
+    const uvTool = /\/\.local\/share\/uv\/tools\/([A-Za-z0-9._-]+)\//.exec(location);
+    if (uvTool && SAFE_TOOL_TOKEN.test(uvTool[1])) return { command: `uv tool upgrade ${uvTool[1]}`, action: 'upgrade' };
+    const pipxTool = /\/pipx\/venvs\/([A-Za-z0-9._-]+)\//.exec(location);
+    if (pipxTool && SAFE_TOOL_TOKEN.test(pipxTool[1])) return { command: `pipx upgrade ${pipxTool[1]}`, action: 'upgrade' };
+  }
+  if (ecosystem === 'PyPI' && evidence.some(location => /\/Library\/Python\//.test(location))) {
+    return { command: `python3 -m pip install --user --upgrade ${pkgName}`, action: 'upgrade' };
+  }
+  if (ecosystem === 'crates.io' && evidence.some(location => /(?:^|\/)Cargo\.lock$/.test(location))) {
+    return { command: `cargo update -p ${pkgName}`, action: 'upgrade' };
+  }
+  if (ecosystem === 'npm') {
+    if (evidence.some(location => /(?:^|\/)pnpm-lock\.yaml$/.test(location))) return { command: `pnpm up ${pkgName}`, action: 'upgrade' };
+    if (evidence.some(location => /(?:^|\/)(?:package-lock|npm-shrinkwrap)\.json$/.test(location))) return { command: `npm update ${pkgName}`, action: 'upgrade' };
+    if (evidence.some(location => /(?:^|\/)yarn\.lock$/.test(location))) return { command: `yarn up ${pkgName}`, action: 'upgrade' };
+  }
+  if (ecosystem === 'Go' && evidence.some(location => /(?:^|\/)go\.(?:mod|sum)$/.test(location))) {
+    const ver = firstNumericFixed ? (firstNumericFixed.startsWith('v') ? firstNumericFixed : `v${firstNumericFixed}`) : 'latest';
+    return { command: `go get ${pkgName}@${ver}`, action: 'upgrade' };
+  }
+  return null;
+}
+
+/**
+ * Group unpatched findings with unambiguous upgrade/removal commands into concise proposal lines.
+ * {@link renderReport} places this directly under the affected-components table.
+ *
+ * @param findings - Prioritized confirmed/likely-affected findings.
+ * @param details - Enriched advisory details.
+ * @param language - Canonical report language.
+ * @returns Markdown lines (empty when no concrete commands apply).
+ */
+function proposedUpgradeSummary(findings, details, language) {
+  const ja = language === 'ja';
+  const grouped = new Map();
+  for (const finding of findings) {
+    const fixed = fixedVersionFor(finding, details);
+    const proposal = proposedUpgradeCommand(finding, fixed);
+    if (!proposal) continue;
+    const name = finding.package?.name || finding.product || finding.advisoryId || finding.id;
+    const version = finding.version || '';
+    const key = `${name}|${version}|${proposal.command}`;
+    const entry = grouped.get(key) || { name, version, proposal, fixedVersions: [], count: 0 };
+    entry.count += 1;
+    if (fixed) {
+      for (const candidate of fixed.split(',').map(value => value.trim()).filter(Boolean)) {
+        if (!entry.fixedVersions.includes(candidate)) entry.fixedVersions.push(candidate);
+      }
+    }
+    grouped.set(key, entry);
+  }
+  if (!grouped.size) return [];
+  const lines = [
+    '',
+    ja ? '#### 修正未適用のアップグレード提案（未実行・確認後に実行）' : '#### Proposed upgrade commands for unpatched targets (not executed)',
+    '',
+  ];
+  for (const { name, version, proposal, fixedVersions, count } of [...grouped.values()].slice(0, 20)) {
+    const highestFixed = fixedVersions.every(value => SAFE_VERSION_TOKEN.test(value)) && fixedVersions.length
+      ? [...fixedVersions].sort((a, b) => compareVersions(b, a) || 0)[0]
+      : fixedVersions.join(', ');
+    const safeName = escapeReportText(name);
+    const verLabel = version ? ` (${escapeReportText(version)})` : '';
+    const detail = [
+      highestFixed ? (ja ? `修正版: ${escapeReportText(highestFixed)}` : `fixed version: ${escapeReportText(highestFixed)}`) : '',
+      count > 1 ? (ja ? `該当告知 ${count} 件` : `${count} matching advisories`) : '',
+    ].filter(Boolean).join(ja ? ' / ' : '; ');
+    if (proposal.action === 'remove') {
+      lines.push(ja
+        ? `- 「${safeName}${verLabel}」は修正版が確認できないため、\`${proposal.command}\` で削除または無効化を検討してください${detail ? `（${detail}）` : ''}`
+        : `- ${safeName}${verLabel} has no confirmed fixed version; consider removing or disabling it with \`${proposal.command}\`${detail ? ` (${detail})` : ''}`);
+    } else if (highestFixed) {
+      lines.push(ja
+        ? `- 「${safeName}${verLabel}」は修正が適用されていないので、\`${proposal.command}\` でアップグレードしてください（${detail}）`
+        : `- ${safeName}${verLabel} is unpatched; upgrade with \`${proposal.command}\` (${detail})`);
+    } else {
+      lines.push(ja
+        ? `- 「${safeName}${verLabel}」は告知に該当しますが修正版が未確認です。一次資料で修正版または代替パッケージを確認してください（修正版がある場合: \`${proposal.command}\`${detail ? ` / ${detail}` : ''}）`
+        : `- ${safeName}${verLabel} matches an advisory with no confirmed fixed version; check the primary advisory for a fix or replacement (if a fix exists: \`${proposal.command}\`${detail ? `; ${detail}` : ''})`);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Summarize local patch status or observed runtime/app versions for a priority advisory.
  * {@link renderReport} calls this inside the priority-advisory briefing list.
  *
  * @param id - Canonical CVE/GHSA ID for the priority advisory, or null for unnumbered bulletins.
  * @param item - News item record.
  * @param findings - Consolidated local findings.
  * @param details - Enriched advisory details.
+ * @param inventory - Local inventory snapshot for runtime/app context (e.g. OpenJDK builds, Firefox).
  * @param language - Canonical report language.
- * @returns Short patch-status note, or empty string when no local finding matches the advisory.
+ * @returns Short patch-status or local-observation note, or empty string when none applies.
  */
-function priorityPatchNote(id, item, findings, details, language) {
+function priorityPatchNote(id, item, findings, details, inventory, language) {
   const ja = language === 'ja';
   const ids = new Set([id, item?.id, ...(item?.aliases || [])].filter(Boolean));
-  if (!ids.size) return '';
-  const matched = findings.filter(finding => [finding.advisoryId, finding.id, ...(finding.aliases || [])].some(value => ids.has(value)));
-  if (!matched.length) return '';
-  const getFixed = finding => finding.fixed || [...new Set((detailFor(finding, details)?.fixed || [])
-    .filter(value => value.name === finding.package?.name && (!value.ecosystem || value.ecosystem === finding.package?.ecosystem))
-    .map(value => value.version))].join(', ');
-  const unpatched = matched.filter(finding => ['確定', '可能性高'].includes(finding.status));
-  if (unpatched.length) {
-    const sample = unpatched[0];
-    const fixed = getFixed(sample);
-    const name = targetText(sample, language);
-    return fixed ? (ja ? `修正未適用: ${name}（修正版 ${escapeReportText(fixed)}）` : `Unpatched: ${name} (fixed in ${escapeReportText(fixed)})`)
-      : (ja ? `修正未適用: ${name}` : `Unpatched: ${name}`);
+  if (ids.size) {
+    const matched = findings.filter(finding => [finding.advisoryId, finding.id, ...(finding.aliases || [])].some(value => ids.has(value)));
+    if (matched.length) {
+      const unpatched = matched.filter(finding => ['確定', '可能性高'].includes(finding.status));
+      if (unpatched.length) {
+        const sample = unpatched[0];
+        const fixed = fixedVersionFor(sample, details);
+        const name = targetText(sample, language);
+        const proposal = proposedUpgradeCommand(sample, fixed);
+        const cmdNote = proposal ? (ja ? ` / 提案: \`${proposal.command}\`` : ` / suggested: \`${proposal.command}\``) : '';
+        return fixed ? (ja ? `修正未適用: ${name}（修正版 ${escapeReportText(fixed)}）${cmdNote}` : `Unpatched: ${name} (fixed in ${escapeReportText(fixed)})${cmdNote}`)
+          : (ja ? `修正未適用: ${name}${cmdNote}` : `Unpatched: ${name}${cmdNote}`);
+      }
+      if (matched.every(finding => finding.status === '影響なし')) {
+        const sample = matched[0];
+        const fixed = fixedVersionFor(sample, details);
+        const name = targetText(sample, language);
+        const applied = Boolean(fixed) && (['fixed-version', 'security-release-reached', 'rule-version-not-affected'].includes(sample.reasonCode)
+          || fixedVersionApplied(sample.version, fixed));
+        if (applied) return ja ? `修正版(${escapeReportText(fixed)})適用済み: ${name}` : `Patched (${escapeReportText(fixed)} applied): ${name}`;
+        return ja ? `影響範囲外: ${name}` : `Outside affected range: ${name}`;
+      }
+    }
   }
-  if (matched.every(finding => finding.status === '影響なし')) {
-    const sample = matched[0];
-    const fixed = getFixed(sample);
-    const name = targetText(sample, language);
-    const applied = Boolean(fixed) && (['fixed-version', 'security-release-reached', 'rule-version-not-affected'].includes(sample.reasonCode)
-      || (() => { const cmp = compareVersions(sample.version, fixed); return cmp !== null && cmp >= 0; })());
-    if (applied) return ja ? `修正版(${escapeReportText(fixed)})適用済み: ${name}` : `Patched (${escapeReportText(fixed)} applied): ${name}`;
-    return ja ? `影響範囲外: ${name}` : `Outside affected range: ${name}`;
+  // Surface matching installed JDK builds directly beside OpenJDK advisories so vendor patch status can be verified without guessing.
+  if (item?.affectedJdkMajors?.length) {
+    const jdks = (inventory?.runtimes || []).filter(runtime => ['java', 'jdk'].includes(runtime.name));
+    if (jdks.length) {
+      const matching = [], otherMajors = new Set();
+      const seenBuilds = new Set();
+      for (const jdk of jdks) {
+        const ver = jdk.build || jdk.version || '';
+        const major = /^(\d+)/.exec(ver)?.[1];
+        const majorNum = major ? Number(major) : null;
+        if (majorNum === null || item.affectedJdkMajors.includes(majorNum)) {
+          const labelKey = `${ver}|${jdk.vendor || ''}|${jdk.architecture || ''}`;
+          if (!seenBuilds.has(labelKey)) {
+            seenBuilds.add(labelKey);
+            const meta = [jdk.vendor, jdk.architecture].filter(Boolean).join(', ');
+            matching.push(escapeReportText(meta ? `${ver || TEXT[language].unknown} (${meta})` : ver || TEXT[language].unknown));
+          }
+        } else {
+          otherMajors.add(majorNum);
+        }
+      }
+      if (matching.length) {
+        return ja
+          ? `本Mac一致メジャーJDK: ${matching.join('; ')} — ベンダーリリースノートで修正適用有無を要確認`
+          : `Observed JDKs in listed majors: ${matching.join('; ')} — verify patch status in vendor release notes`;
+      }
+      if (otherMajors.size) {
+        const observed = [...otherMajors].sort((a, b) => a - b).join(', ');
+        return ja ? `本Mac検出JDK (${observed}) は記載メジャー外` : `Observed JDK majors (${observed}) outside listed majors`;
+      }
+    }
+  }
+  if (/\bFirefox\b/i.test(item?.title || '')) {
+    const firefoxApps = (inventory?.applications || []).filter(app => app.bundleId === 'org.mozilla.firefox' || ['Firefox', 'Firefox ESR'].includes(app.name));
+    if (firefoxApps.length) {
+      const observed = [...new Set(firefoxApps.map(app => `${app.name} ${app.version || TEXT[language].unknown}`))].map(value => escapeReportText(value)).join(', ');
+      return ja ? `本Mac観測: ${observed}` : `Observed on this Mac: ${observed}`;
+    }
   }
   return '';
 }
@@ -301,7 +498,7 @@ function findingTable(findings, details, language) {
   return [`| ${t.verdict} | ${t.item} | ${t.observation} | ${t.severity} | ${t.fixed} | ${t.scope} | ${t.basis} |`, '|---|---|---|---|---|---|---|', ...findings.map(finding => {
     const detail = detailFor(finding, details);
     const severity = normalizeSeverity(detail?.severity || finding.severity);
-    const fixed = finding.fixed || [...new Set(detail?.fixed?.filter(value => value.name === finding.package?.name && (!value.ecosystem || value.ecosystem === finding.package?.ecosystem)).map(value => value.version) || [])].join(', ');
+    const fixed = fixedVersionFor(finding, details);
     const scope = language === 'en' ? (finding.scope || '').split(' / ').filter(Boolean)
       .map(value => ({ '仕事': 'Work', '個人・その他': 'Personal / other', '端末': 'Host' }[value] || t.scopeUnknown)).join(' / ') || t.scopeUnknown : finding.scope || '端末';
     const source = [...(finding.sources || []), ...(detail?.references || []).map(value => typeof value === 'string' ? value : value.url)].find(safeSourceUrl);
@@ -551,6 +748,41 @@ function evidenceHref(directory) {
 }
 
 /**
+ * Build multiple verified authoritative source links for an extension CVE check.
+ * {@link extensionInventoryTables} uses this so remediation references official advisories, CVE/NVD records and marketplaces.
+ *
+ * @param check - Extension advisory check record.
+ * @param language - Canonical report language.
+ * @returns Array of rendered Markdown links passing {@link safeSourceUrl}.
+ */
+function extensionAuthoritativeLinks(check, language) {
+  const ja = language === 'ja', t = TEXT[language];
+  const links = [];
+  const seenUrls = new Set();
+  const addLink = (url, labelText) => {
+    const safe = safeSourceUrl(url);
+    if (!safe || seenUrls.has(safe)) return;
+    seenUrls.add(safe);
+    links.push(`[${escapeReportText(labelText)}](${safe})`);
+  };
+  addLink(check.url, ja ? '公式アドバイザリ' : 'Official advisory');
+  const cve = [check.advisoryId, ...(check.aliases || [])].find(value => typeof value === 'string' && /^CVE-\d{4}-\d{4,10}$/.test(value));
+  if (cve) {
+    addLink(`https://www.cve.org/CVERecord?id=${cve}`, 'CVE.org');
+    addLink(`https://nvd.nist.gov/vuln/detail/${cve}`, 'NVD');
+  }
+  if (check.ecosystem === 'VSCode' && SAFE_EXT_TOKEN.test(check.extensionId || '')) {
+    const dot = check.extensionId.indexOf('.');
+    const publisher = check.extensionId.slice(0, dot), extName = check.extensionId.slice(dot + 1);
+    addLink(`https://marketplace.visualstudio.com/items?itemName=${check.extensionId}`, 'VS Code Marketplace');
+    if (publisher && extName && !extName.includes('/')) addLink(`https://open-vsx.org/extension/${publisher}/${extName}`, 'Open VSX');
+  } else if (check.ecosystem === 'Chrome Web Store' && SAFE_STORE_ID.test(check.extensionId || '')) {
+    addLink(`https://chromewebstore.google.com/detail/${check.extensionId}`, 'Chrome Web Store');
+  }
+  return links.length ? links : [t.unknown];
+}
+
+/**
  * Report only editor and browser extension CVE checks and matches instead of dumping unscanned tables.
  * {@link renderReport} calls this separately from dependency findings and IOC conclusions.
  *
@@ -617,6 +849,7 @@ function extensionInventoryTables(inventory, findings, news, extensionChecks, la
   }
   const coveredFindingIds = new Set();
   const cveRows = [];
+  const remediationItems = [];
   for (const check of checks) {
     const ids = [...new Set([check.advisoryId, ...(check.aliases || [])].filter(Boolean))].map(value => escapeReportText(value)).join(' / ');
     for (const alias of [check.advisoryId, ...(check.aliases || [])]) if (alias) coveredFindingIds.add(`${alias}:${check.extensionId.toLowerCase()}`);
@@ -645,7 +878,22 @@ function extensionInventoryTables(inventory, findings, news, extensionChecks, la
     const localInfo = check.matches?.length ? check.matches.map(formatMatch).join('; ')
       : check.result === 'not-installed' ? (ja ? '対象ホストの導入一覧に該当なし' : 'Not present in checked host metadata')
         : (ja ? '対象ホストの収集が未完了' : 'Target host metadata collection incomplete');
-    cveRows.push(`| ${ids} | ${escapeReportText(check.extensionId)} (${escapeReportText(hostTarget)}) | ${escapeReportText(targetVersions)} | ${outcome} | ${escapeReportText(localInfo)} | ${sourceLink(check.url, t.source) || t.unknown} |`);
+    const authLinks = extensionAuthoritativeLinks(check, language);
+    cveRows.push(`| ${ids} | ${escapeReportText(check.extensionId)} (${escapeReportText(hostTarget)}) | ${escapeReportText(targetVersions)} | ${outcome} | ${escapeReportText(localInfo)} | ${authLinks.join(' / ')} |`);
+    if (['affected', 'unassessed-installed'].includes(check.result)) {
+      const cmds = [...new Set((check.matches || []).map(match => proposedUpgradeCommand({
+        assessmentBasis: 'extension-advisory', product: `${match.host}: ${match.id}`, incident: check.advisoryType === 'malware',
+      }, check.fixed)?.command).filter(Boolean))];
+      const actionText = check.advisoryType === 'malware'
+        ? (ja ? `悪性配布の疑いがあるため無効化・削除し、${cmds.length ? `（例: ${cmds.map(cmd => `\`${cmd}\``).join(' / ')}）` : ''}対象ホストの設定・認証情報の確認を検討してください`
+          : `Disable or remove the suspected malicious extension${cmds.length ? ` (for example: ${cmds.map(cmd => `\`${cmd}\``).join(' / ')})` : ''} and review host settings and credentials`)
+        : check.fixed
+          ? (ja ? `修正版 (${safeFixed}) へ更新してください${cmds.length ? `（例: ${cmds.map(cmd => `\`${cmd}\``).join(' / ')}）` : '（エディタまたはブラウザの公式拡張管理画面から更新・無効化）'}`
+            : `Upgrade to fixed version (${safeFixed})${cmds.length ? ` (for example: ${cmds.map(cmd => `\`${cmd}\``).join(' / ')})` : ' via the official editor or browser extension manager'}`)
+          : (ja ? '修正版が未確認のため、公式ソースで最新状況を確認し必要なら一時無効化・削除を検討してください'
+            : 'No fixed version confirmed; check official sources and consider temporarily disabling or removing the extension');
+      remediationItems.push(`- **${escapeReportText(check.extensionId)}** (${ids}): ${actionText}. ${ja ? '照合ソース' : 'Authoritative sources'}: ${authLinks.join(' / ')}`);
+    }
   }
   // Include any extension findings or qualified-ID candidates not already represented in extensionAdvisoryChecks.
   for (const { extension, host, judgments, candidates } of matchedExtensionRows.slice(0, 200)) {
@@ -674,29 +922,20 @@ function extensionInventoryTables(inventory, findings, news, extensionChecks, la
       '|---|---|---|---|---|---|',
       ...cveRows, '',
     );
-    const needsRemediation = checks.some(check => ['affected', 'unassessed-installed'].includes(check.result))
+    const needsRemediation = remediationItems.length > 0
       || matchedExtensionRows.some(row => row.judgments.some(item => ['確定', '可能性高', '可能性あり'].includes(item.status)) || row.candidates.length > 0);
     if (needsRemediation) {
       lines.push(
-        ja ? '安全な事後対応の目安: 影響版が検出された拡張は、公式アドバイザリ・公式マーケットプレイス／開発元リリースノート・信頼できるセキュリティ情報源など複数の最新ソースから安全な更新・無効化・削除手順を確認してください（記事内の未信頼スクリプトは実行しません）。'
-          : 'Safe remediation guide: For any affected extension, verify safe update, disable or removal steps across multiple current authoritative sources (official advisory, vendor/marketplace release notes and trusted security guidance) without running untrusted scripts.',
+        ja ? '安全な事後対応の目安: 影響版が検出された拡張は、公式アドバイザリ・CVE/NVD・公式マーケットプレイス／開発元リリースノートなど複数の最新ソースから安全な更新・無効化・削除手順を確認してください（記事内の未信頼スクリプトは実行しません）。'
+          : 'Safe remediation guide: For any affected extension, verify safe update, disable or removal steps across multiple current authoritative sources (official advisory, CVE/NVD and vendor/marketplace release notes) without running untrusted scripts.',
         '',
+        ...(remediationItems.length ? [...remediationItems, ''] : []),
       );
     }
   }
   const incompleteExtensionChecks = checks.filter(check => check.result === 'coverage-incomplete');
   if (incompleteExtensionChecks.length) {
-    const neededHosts = new Set(incompleteExtensionChecks.flatMap(check => {
-      if (check.editor) return [`${check.editor}-extensions`];
-      if (check.browser) return [`${check.browser}-extensions`];
-      if (check.ecosystem === 'VSCode') return ['vscode-extensions', 'vscode-insiders-extensions', 'cursor-extensions', 'portable-extensions'];
-      if (check.ecosystem === 'JetBrains') return ['jetbrains-profiles', 'jetbrains-extensions'];
-      if (check.ecosystem === 'Zed') return ['zed-extensions'];
-      if (check.ecosystem === 'Chrome Web Store') return ['chrome-extensions', 'chrome-canary-extensions'];
-      if (check.ecosystem === 'Firefox Add-ons') return ['firefox-extensions', 'zen-extensions'];
-      if (check.ecosystem === 'Safari') return ['safari-extensions'];
-      return [];
-    }));
+    const neededHosts = new Set(incompleteExtensionChecks.flatMap(check => extensionHostCoverageAreas(check)));
     const relevantCoverage = (inventory.coverage || []).filter(entry => neededHosts.has(entry.area) && !['complete', 'absent'].includes(entry.status));
     if (relevantCoverage.length) {
       lines.push(`#### ${ja ? '未確認となった対象ホストの収集状況' : 'Incomplete collection for checked extension hosts'}`, '',
@@ -722,22 +961,107 @@ function deniedAreaAffectsCurrentVulnerabilities(entry, extensionChecks, iocChec
   const area = entry.area || '';
   if (area.startsWith('ioc-') && (iocChecks || []).some(check => check.status === 'denied')) return true;
   if (/extensions|jetbrains-profiles/.test(area)) {
-    return (extensionChecks || []).some(check => {
-      if (check.result !== 'coverage-incomplete') return false;
-      if (check.browser && area === `${check.browser}-extensions`) return true;
-      if (check.editor && area.includes(check.editor)) return true;
-      if (check.ecosystem === 'Chrome Web Store' && ['chrome-extensions', 'chrome-canary-extensions'].includes(area)) return true;
-      if (check.ecosystem === 'Firefox Add-ons' && ['firefox-extensions', 'zen-extensions'].includes(area)) return true;
-      if (check.ecosystem === 'VSCode' && ['vscode-extensions', 'vscode-insiders-extensions', 'cursor-extensions', 'portable-extensions'].includes(area)) return true;
-      if (check.ecosystem === 'JetBrains' && ['jetbrains-profiles', 'jetbrains-extensions'].includes(area)) return true;
-      if (check.ecosystem === 'Zed' && area === 'zed-extensions') return true;
-      if (check.ecosystem === 'Safari' && area === 'safari-extensions') return true;
-      return false;
-    });
+    return (extensionChecks || []).some(check => check.result === 'coverage-incomplete' && extensionHostCoverageAreas(check).includes(area));
   }
-  if (area === 'applications' && findings.some(finding => finding.reasonCode === 'rule-inventory-partial' && finding.product && finding.product !== 'node')) return true;
-  if (area.startsWith('runtime:') && findings.some(finding => finding.reasonCode === 'rule-inventory-partial' && finding.product === 'node')) return true;
+  if ((area === 'applications' || area.startsWith('applications:')) && findings.some(finding => finding.reasonCode === 'rule-inventory-partial' && finding.product && finding.product !== 'node')) return true;
+  if ((area === 'runtimes' || area.startsWith('runtime:')) && findings.some(finding => finding.reasonCode === 'rule-inventory-partial' && (finding.runtimeEvidence?.length || finding.product === 'node'))) return true;
+  if (area === 'homebrew' && findings.some(finding => finding.assessmentBasis === 'homebrew-advisory' || String(finding.id || '').startsWith('homebrew:'))) return true;
   return false;
+}
+
+/**
+ * Render concrete read-only verification commands with problem/safe output criteria for blocking permission gaps.
+ * {@link renderReport} emits this only when a denied area actually blocks checking a vulnerability in this run.
+ *
+ * @param relevantDenied - Permission-denied coverage entries blocking current checks.
+ * @param extensionChecks - Extension CVE checks from this run.
+ * @param iocChecks - Executed IOC checks from this run.
+ * @param findings - Consolidated local findings from this run.
+ * @param language - Canonical report language.
+ * @returns Markdown bullet lines listing why required, command, problem output and safe output.
+ */
+function deniedVerificationGuidance(relevantDenied, extensionChecks, iocChecks, findings, language) {
+  const ja = language === 'ja';
+  const extPaths = {
+    'vscode-extensions': '~/.vscode/extensions',
+    'vscode-insiders-extensions': '~/.vscode-insiders/extensions',
+    'cursor-extensions': '~/.cursor/extensions',
+    'zed-extensions': '~/Library/Application Support/Zed/extensions/installed',
+    'jetbrains-profiles': '~/Library/Application Support/JetBrains',
+    'jetbrains-extensions': '~/Library/Application Support/JetBrains',
+    'chrome-extensions': '~/Library/Application Support/Google/Chrome',
+    'chrome-canary-extensions': '~/Library/Application Support/Google/Chrome Canary',
+    'edge-extensions': '~/Library/Application Support/Microsoft Edge',
+    'brave-extensions': '~/Library/Application Support/BraveSoftware/Brave-Browser',
+    'firefox-extensions': '~/Library/Application Support/Firefox/Profiles',
+    'zen-extensions': '~/Library/Application Support/zen/Profiles',
+    'safari-extensions': '/Applications',
+  };
+  const lines = [];
+  const emitted = new Set();
+  for (const entry of relevantDenied) {
+    const area = entry.area || '';
+    if (area.startsWith('ioc-')) {
+      const deniedIocs = (iocChecks || []).filter(check => check.status === 'denied');
+      for (const check of deniedIocs.slice(0, 10)) {
+        const key = `ioc:${check.kind}:${check.value}`;
+        if (emitted.has(key)) continue;
+        emitted.add(key);
+        const safePath = typeof check.value === 'string' && /^(?!-)(?!.*\.\.)[A-Za-z0-9._/@ -]{1,240}$/.test(check.value) ? check.value : null;
+        const cmd = check.kind === 'sha256'
+          ? (safePath ? `shasum -a 256 "${safePath}"` : 'shasum -a 256 TARGET_PATH')
+          : (safePath ? `ls -la "${safePath}"` : 'ls -la TARGET_PATH');
+        const problem = check.kind === 'sha256'
+          ? (ja ? '出力されたSHA-256ハッシュ値が公式IOCのハッシュと一致する' : 'The printed SHA-256 hash matches the published IOC hash')
+          : (ja ? '対象ファイル・パスが存在する行が表示される' : 'The command lists the target file or path as present');
+        const ok = check.kind === 'sha256'
+          ? (ja ? '対象ファイルが存在しない（No such file or directory）、またはSHA-256が公式IOCと不一致' : 'No such file or directory, or the SHA-256 hash does not match the IOC')
+          : (ja ? 'No such file or directory（対象が存在しない）' : 'No such file or directory (target absent)');
+        lines.push(ja
+          ? `- **${escapeReportText(area)}**（理由: IOCルール ${escapeReportText(check.ruleId || 'IOC')} の確認に必要）: コマンド \`${cmd}\` ／ 問題ありの出力例: ${problem} ／ 問題なしの出力例: ${ok}`
+          : `- **${escapeReportText(area)}** (required for IOC rule ${escapeReportText(check.ruleId || 'IOC')}): Command \`${cmd}\` / Problem output: ${problem} / Safe output: ${ok}`);
+      }
+      continue;
+    }
+    if (/extensions|jetbrains-profiles/.test(area)) {
+      const blockedChecks = (extensionChecks || []).filter(check => check.result === 'coverage-incomplete' && extensionHostCoverageAreas(check).includes(area));
+      for (const check of blockedChecks.slice(0, 10)) {
+        const key = `ext:${area}:${check.advisoryId}:${check.extensionId}`;
+        if (emitted.has(key)) continue;
+        emitted.add(key);
+        const safeId = SAFE_EXT_TOKEN.test(check.extensionId || '') || SAFE_STORE_ID.test(check.extensionId || '') || SAFE_TOOL_TOKEN.test(check.extensionId || '') ? check.extensionId : 'EXTENSION_ID';
+        const baseDir = extPaths[area] || '~/Library/Application Support';
+        const cmd = area === 'vscode-extensions' || area === 'cursor-extensions' || area === 'vscode-insiders-extensions'
+          ? `ls -la "${baseDir}" | grep -i "${safeId}"`
+          : `find "${baseDir}" -maxdepth 4 -iname "*${safeId}*"`;
+        const rangeHint = escapeReportText((check.affectedRanges || []).join(' || ') || (check.fixed ? `fixed ${check.fixed}` : TEXT[language].unknown));
+        const fixedHint = check.fixed ? escapeReportText(check.fixed) : null;
+        const problem = ja
+          ? `${escapeReportText(safeId)} がヒットし、package.json／manifest.json 等のバージョンが対象範囲（${rangeHint}）に該当する`
+          : `${escapeReportText(safeId)} appears and its manifest version falls within the affected range (${rangeHint})`;
+        const ok = ja
+          ? `出力が空（未導入）、または確認したバージョンが${fixedHint ? `修正版 (${fixedHint}) 以降` : '対象範囲外'}`
+          : `Empty output (not installed), or the installed version is ${fixedHint ? `at or above fixed version (${fixedHint})` : 'outside the affected range'}`;
+        lines.push(ja
+          ? `- **${escapeReportText(area)}**（理由: ${escapeReportText(check.advisoryId)} / ${escapeReportText(check.extensionId)} の確認に必要）: コマンド \`${cmd}\` ／ 問題ありの出力例: ${problem} ／ 問題なしの出力例: ${ok}`
+          : `- **${escapeReportText(area)}** (required for ${escapeReportText(check.advisoryId)} / ${escapeReportText(check.extensionId)}): Command \`${cmd}\` / Problem output: ${problem} / Safe output: ${ok}`);
+      }
+      continue;
+    }
+    if (!emitted.has(area)) {
+      emitted.add(area);
+      const relatedIds = findings.filter(finding => finding.reasonCode === 'rule-inventory-partial').map(finding => finding.advisoryId || finding.id).slice(0, 3);
+      const cmd = area.startsWith('applications')
+        ? 'mdls -name kMDItemVersion /Applications/TARGET.app'
+        : area === 'homebrew' ? 'brew list --versions' : 'which -a node java python3';
+      const problem = ja ? '出力されたバージョンが該当告知の影響範囲内である' : 'The reported version falls inside the advisory affected range';
+      const ok = ja ? '対象製品が未導入、または出力されたバージョンが修正版以降である' : 'The product is absent, or the reported version is at or above the fixed version';
+      lines.push(ja
+        ? `- **${escapeReportText(area)}**（理由: ${escapeReportText(relatedIds.join(', ') || '該当告知')} の確認に必要）: コマンド \`${cmd}\` ／ 問題ありの出力例: ${problem} ／ 問題なしの出力例: ${ok}`
+        : `- **${escapeReportText(area)}** (required for ${escapeReportText(relatedIds.join(', ') || 'reported advisories')}): Command \`${cmd}\` / Problem output: ${problem} / Safe output: ${ok}`);
+    }
+  }
+  return lines;
 }
 
 /**
@@ -803,7 +1127,7 @@ export function renderReport(data) {
         : (ja ? '重大との報道・一次確認待ち' : 'Reported high impact; primary verification pending');
       const scope = local ? (ja ? '関連する導入記録あり' : 'Related installation recorded') : (ja ? '端末との関連は未確認' : 'Local relevance unassessed');
       const jdk = item.affectedJdkMajors?.length ? ' / OpenJDK ' + item.affectedJdkMajors.map(major => escapeReportText(major)).join(', ') + ' / CVSS ' + escapeReportText(item.severity) : '';
-      const patchNote = priorityPatchNote(id, item, findings, details.details || [], language);
+      const patchNote = priorityPatchNote(id, item, findings, details.details || [], inventory, language);
       const patchText = patchNote ? ` / ${patchNote}` : '';
       const article = lead?.url && lead.url !== item.url ? sourceLink(lead.url, ja ? '関連報道' : 'Related report') : '';
       lines.push(`- ${id ? id + ' — ' : ''}${escapeReportText(item.title || item.id, 260)} ${ja ? '（' : '('}${basis} / ${scope}${jdk}${patchText}${ja ? '）' : ')'} ${[source, record, article].filter(Boolean).join(' ')}`);
@@ -816,7 +1140,8 @@ export function renderReport(data) {
       : `- macOS: ${escapeReportText(inventory.host?.macOS?.productVersion || inventory.host?.osVersion || t.unknown)}. Applications: ${inventory.applications?.length || 0}; lockfiles: ${inventory.lockfiles?.length || 0}; extracted packages: ${packages.packages?.length || 0}.`,
     ja ? `- 由来未検証のinstalled-global例外: ${globalException} 件。公開パッケージと確認できた件数ではありません。queryUnknownGlobals=false で照会を停止できます。`
       : `- Installed-global origin exception: ${globalException} records. Their public origin has not been verified. Set queryUnknownGlobals=false to exclude these queries.`, '',
-    `### ${t.affected}`, '', findingTable([...confirmed, ...affected].slice(0, 40), details.details || [], language), '',
+    `### ${t.affected}`, '', findingTable([...confirmed, ...affected].slice(0, 40), details.details || [], language),
+    ...proposedUpgradeSummary([...confirmed, ...affected], details.details || [], language), '',
     `### ${t.unaffected}`, '', findingTable(safe.slice(0, 40), details.details || [], language), '', t.negativeLimit, '',
     `### ${t.uncertain}`, '',
     ...(unknown.length ? [ja ? '確認の目安: 機械判定で版を比較できなかった項目は、一次資料の修正版と導入版を見比べて対応要否を判断してください。検証ルールの期限超過はスキル側のルール更新事項であり、端末側では公式の最新更新有無を確認してください。'
@@ -871,14 +1196,20 @@ export function renderReport(data) {
   if (!gaps.length && !excluded.length) lines.push(t.noGaps, '');
   else {
     const deniedGaps = gaps.filter(entry => (entry.causes || []).includes('denied') || entry.status === 'denied');
-    const relevantDenied = deniedGaps.filter(entry => deniedAreaAffectsCurrentVulnerabilities(entry, match.extensionAdvisoryChecks || [], iocs.checks || [], findings));
-    const permissionGuide = deniedGaps.length ? [
+    const hasDeniedIoc = (iocs.checks || []).some(check => check.status === 'denied');
+    // Catch denied IOC checks even in legacy snapshots whose coverage entries omitted causes: ['denied'].
+    const effectiveDeniedGaps = hasDeniedIoc && !deniedGaps.some(entry => (entry.area || '').startsWith('ioc-'))
+      ? [...deniedGaps, { area: 'ioc-checks', status: 'partial', causes: ['denied'] }] : deniedGaps;
+    const relevantDenied = effectiveDeniedGaps.filter(entry => deniedAreaAffectsCurrentVulnerabilities(entry, match.extensionAdvisoryChecks || [], iocs.checks || [], findings));
+    const guidanceLines = relevantDenied.length ? deniedVerificationGuidance(relevantDenied, match.extensionAdvisoryChecks || [], iocs.checks || [], findings, language) : [];
+    const permissionGuide = effectiveDeniedGaps.length ? [
       relevantDenied.length
-        ? (ja ? `権限制限の要否: 今回の脆弱性確認に関係する権限制限が ${relevantDenied.length} 件あります（${relevantDenied.map(entry => escapeReportText(entry.area)).join(', ')}）。対象ごとの確認コマンドと「問題あり／問題なし」の出力基準を確認してください。`
-          : `Permission check: ${relevantDenied.length} permission-restricted ${relevantDenied.length === 1 ? 'area affects' : 'areas affect'} vulnerabilities reported in this run (${relevantDenied.map(entry => escapeReportText(entry.area)).join(', ')}). Use the verification commands and problem/safe output criteria for those items only.`)
-        : (ja ? `権限制限の要否: 今回の脆弱性確認に直結する権限制限はありません（${deniedGaps.map(entry => escapeReportText(entry.area)).join(', ')} は今回の報告対象CVEの確認に不要なため、追加権限の付与や手動コマンド実行は不要です）。`
-          : `Permission check: No permission restriction directly blocks verification of vulnerabilities reported in this run (${deniedGaps.map(entry => escapeReportText(entry.area)).join(', ')} are unrelated to reported advisories, so no extra privileges or manual commands are required).`),
+        ? (ja ? `権限制限の要否: 今回の脆弱性確認に関係する権限制限が ${relevantDenied.length} 件あります（${relevantDenied.map(entry => escapeReportText(entry.area)).join(', ')}）。必要な対象の確認コマンドと「問題あり／問題なし」の出力基準は次のとおりです。`
+          : `Permission check: ${relevantDenied.length} permission-restricted ${relevantDenied.length === 1 ? 'area affects' : 'areas affect'} vulnerabilities reported in this run (${relevantDenied.map(entry => escapeReportText(entry.area)).join(', ')}). Use the verification commands and problem/safe output criteria below for those items only.`)
+        : (ja ? `権限制限の要否: 今回の脆弱性確認に直結する権限制限はありません（${effectiveDeniedGaps.map(entry => escapeReportText(entry.area)).join(', ')} は今回の報告対象CVEの確認に不要なため、追加権限の付与や手動コマンド実行は不要です）。`
+          : `Permission check: No permission restriction directly blocks verification of vulnerabilities reported in this run (${effectiveDeniedGaps.map(entry => escapeReportText(entry.area)).join(', ')} are unrelated to reported advisories, so no extra privileges or manual commands are required).`),
       '',
+      ...(guidanceLines.length ? [...guidanceLines, ''] : []),
     ] : [];
     lines.push(
       ja ? '対応の目安: 「上限による持越し」は通常の再実行で自動継続します。「方針上の対象外」や配信元の履歴制約は仕様上の境界であり作業不要です。「取得失敗」「未確認」のうち手動確認が必要な項目だけ個別に確認してください。'

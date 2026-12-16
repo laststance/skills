@@ -248,4 +248,51 @@ test('a VS Code extension CVE filed under npm checks installed affected, patched
   assert.equal(partialMatch.extensionAdvisoryChecks[0].result, 'coverage-incomplete');
   assert.match(partialReport, /読取未完了のため未確認/);
   assert.match(partialReport, /今回の脆弱性確認に関係する権限制限が 1 件あります/);
+  assert.match(partialReport, /ls -la "~\/\.vscode\/extensions" \| grep -i "coder\.coder-remote"/);
+  assert.match(partialReport, /問題ありの出力例:/);
+  assert.match(partialReport, /問題なしの出力例:/);
+  assert.match(affectedReport, /code --install-extension coder\.coder-remote@1\.14\.6/);
+  assert.match(affectedReport, /CVE\.org/);
+  assert.match(affectedReport, /NVD/);
+  assert.match(affectedReport, /VS Code Marketplace/);
+  assert.match(affectedReport, /Open VSX/);
+});
+
+test('named browser and editor host aliases map to normalized coverage areas and emit read-only verification commands when denied', () => {
+  // Arrange
+  const chromeAdvisory = {
+    id: 'GHSA-chrome-alias', aliases: ['CVE-2026-77701'], title: 'Malicious Chrome extension', needsReview: false,
+    url: 'https://github.com/advisories/GHSA-chrome-alias',
+    affected: [{ ecosystem: 'Chrome Web Store', browser: 'Chrome', name: 'a'.repeat(32), range: '< 2.0.0', fixed: '2.0.0' }],
+  };
+  const cursorAdvisory = {
+    id: 'GHSA-cursor-alias', aliases: ['CVE-2026-77702'], title: 'Remote execution in FooBar extension for VS Code', needsReview: false,
+    url: 'https://github.com/advisories/GHSA-cursor-alias',
+    affected: [{ ecosystem: 'npm', name: 'example.foobar', range: '< 1.5.0', fixed: '1.5.0' }],
+  };
+  const inventory = {
+    extensions: [], browserExtensions: [],
+    coverage: [
+      { area: 'chrome-extensions', status: 'partial', causes: ['denied'] },
+      { area: 'cursor-extensions', status: 'partial', causes: ['denied'] },
+      { area: 'vscode-extensions', status: 'complete' },
+      { area: 'vscode-insiders-extensions', status: 'absent' },
+    ],
+  };
+  // Act
+  const match = matchInventory(inventory, { items: [chromeAdvisory, cursorAdvisory] });
+  const jaReport = renderReport({ inventory, match, language: 'JA' });
+  const enReport = renderReport({ inventory, match, language: 'EN' });
+  // Assert
+  assert.deepEqual(match.extensionAdvisoryChecks.map(check => [check.advisoryId, check.result]), [
+    ['GHSA-chrome-alias', 'coverage-incomplete'],
+    ['GHSA-cursor-alias', 'coverage-incomplete'],
+  ]);
+  assert.match(jaReport, /今回の脆弱性確認に関係する権限制限が 2 件あります（chrome-extensions, cursor-extensions）/);
+  assert.match(jaReport, /find "~\/Library\/Application Support\/Google\/Chrome"/);
+  assert.match(jaReport, /ls -la "~\/\.cursor\/extensions" \| grep -i "example\.foobar"/);
+  assert.match(enReport, /2 permission-restricted areas affect vulnerabilities reported in this run \(chrome-extensions, cursor-extensions\)/);
+  assert.match(enReport, /Problem output:/);
+  assert.match(enReport, /Safe output:/);
+  assert.doesNotMatch(enReport, /[\u3040-\u30ff\u3400-\u9fff]/);
 });

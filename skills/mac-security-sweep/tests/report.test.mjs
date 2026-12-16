@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderReport, safeSourceUrl, escapeReportText, normalizeCoverageEntry } from '../scripts/report.mjs';
+import { validateTranslationContent } from '../scripts/translation-validation.mjs';
 import { normalizeLanguage, resolveLanguage, localizeDiagnostic } from '../scripts/locale.mjs';
 import { matchRule, matchSecurityReleases, matchInventory } from '../scripts/match.mjs';
 import { checkIocs } from '../scripts/check-iocs.mjs';
@@ -536,5 +537,116 @@ test('unrelated permission-denied areas explicitly state that no extra privilege
       assert.match(report, /Access denied by permissions/);
       assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
     }
+  }
+});
+
+test('PyPI PEP 503 case-variant fixed versions, environment upgrade proposals and translation validation work together in Japanese and English', () => {
+  // Arrange
+  const packages = {
+    packages: [
+      { name: 'Werkzeug', ecosystem: 'PyPI', version: '3.1.7', evidence: ['/Users/fixture/.local/share/uv/tools/serena-agent/lib/python3.13/site-packages/werkzeug-3.1.7.dist-info/METADATA'] },
+      { name: 'paste', ecosystem: 'crates.io', version: '1.0.15', evidence: ['/Users/fixture/repository/app/Cargo.lock'] },
+    ],
+    findings: [
+      { id: 'GHSA-g6x2-hccm-hh4m', aliases: ['CVE-2026-102598'], package: { name: 'Werkzeug', ecosystem: 'PyPI' }, version: '3.1.7', severity: 'MODERATE',
+        evidence: ['/Users/fixture/.local/share/uv/tools/serena-agent/lib/python3.13/site-packages/werkzeug-3.1.7.dist-info/METADATA'] },
+      { id: 'RUSTSEC-2024-0436', package: { name: 'paste', ecosystem: 'crates.io' }, version: '1.0.15', severity: 'LOW',
+        evidence: ['/Users/fixture/repository/app/Cargo.lock'] },
+    ],
+  };
+  const details = { details: [{ id: 'GHSA-g6x2-hccm-hh4m', aliases: ['CVE-2026-102598'], fixed: [{ ecosystem: 'PyPI', name: 'werkzeug', version: '3.1.9' }] }] };
+  const match = matchInventory({}, { items: [] }, { packages, advisoryDetails: details });
+  // Act / Assert
+  for (const language of ['JA', 'EN']) {
+    const report = renderReport({ locale: resolveLanguage({ explicit: language }), evidenceDirectory: '.', match, details });
+    assert.equal(validateTranslationContent(report, report).semanticReviewRequired, true);
+    if (language === 'JA') {
+      assert.match(report, /3\.1\.9（未適用・要更新）/);
+      assert.match(report, /「Werkzeug \(3\.1\.7\)」は修正が適用されていないので、`uv tool upgrade serena-agent` でアップグレードしてください（修正版: 3\.1\.9）/);
+      assert.match(report, /「paste \(1\.0\.15\)」は告知に該当しますが修正版が未確認です/);
+    } else {
+      assert.match(report, /3\.1\.9 \(unpatched — upgrade needed\)/);
+      assert.match(report, /Werkzeug \(3\.1\.7\) is unpatched; upgrade with `uv tool upgrade serena-agent` \(fixed version: 3\.1\.9\)/);
+      assert.match(report, /paste \(1\.0\.15\) matches an advisory with no confirmed fixed version/);
+      assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
+    }
+  }
+});
+
+test('permission-denied IOC checks block verification with exact read-only commands even alongside unrelated denied browser profiles', async () => {
+  // Arrange
+  const context = createRunContext({ home: '/synthetic-ioc-home', platform: 'darwin', budgetMs: 120000, wallNow: () => Date.parse('2026-11-03T00:00:00Z') });
+  context.io.withVerifiedFile = async () => { throw Object.assign(new Error('fixture denied'), { code: 'EACCES' }); };
+  const rules = { rules: [{ id: 'fixture-denied-ioc', product: 'fixture', sourceUrl: 'https://www.cisa.gov/cybersecurity-advisories/fixture', platform: 'darwin', verified: true,
+    verifiedAt: '2026-11-01', expiresAt: '2026-11-30T00:00:00Z', iocs: [{ type: 'sha256', target: 'exact-file', relativePath: 'Projects/fixture.bin', value: 'a'.repeat(64) }] }] };
+  try {
+    const iocs = await checkIocs({}, { context, rules });
+    const unrelatedCoverage = [{ area: 'edge-extensions', status: 'partial', causes: ['denied'], count: 0 }];
+    // Also test legacy snapshots whose IOC coverage lacked causes: ['denied'].
+    const legacyIocs = { ...iocs, coverage: iocs.coverage.map(({ causes, ...rest }) => rest) };
+    // Act / Assert
+    for (const [labelName, iocPayload] of [['current', iocs], ['legacy', legacyIocs]]) {
+      for (const language of ['JA', 'EN']) {
+        const report = renderReport({ locale: resolveLanguage({ explicit: language }), evidenceDirectory: '.', inventory: { coverage: unrelatedCoverage }, iocs: iocPayload, match: { findings: [], extensionAdvisoryChecks: [] } });
+        assert.equal(validateTranslationContent(report, report).semanticReviewRequired, true, `${labelName}-${language}`);
+        if (language === 'JA') {
+          assert.match(report, /今回の脆弱性確認に関係する権限制限が 1 件あります/);
+          assert.doesNotMatch(report, /今回の脆弱性確認に直結する権限制限はありません/);
+          assert.match(report, /shasum -a 256 "\/synthetic-ioc-home\/Projects\/fixture\.bin"/);
+          assert.match(report, /問題ありの出力例:/);
+          assert.match(report, /問題なしの出力例:/);
+        } else {
+          assert.match(report, /1 permission-restricted area affects vulnerabilities reported in this run/);
+          assert.doesNotMatch(report, /No permission restriction directly blocks verification/);
+          assert.match(report, /shasum -a 256 "\/synthetic-ioc-home\/Projects\/fixture\.bin"/);
+          assert.match(report, /Problem output:/);
+          assert.match(report, /Safe output:/);
+          assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
+        }
+      }
+    }
+  } finally { await context.close(); }
+});
+
+test('OpenJDK priority advisories surface matching installed JDK builds and distinguish non-matching majors', () => {
+  // Arrange
+  const inventory = {
+    runtimes: [
+      { name: 'java', version: '17.0.21.1', build: '17.0.21.1+2-LTS', vendor: 'Azul Systems, Inc.', architecture: 'arm64', path: '/Library/Java/zulu-17' },
+      { name: 'java', version: '25.0.5.1', build: '25.0.5.1+1-b635.117', vendor: 'JetBrains s.r.o.', architecture: 'arm64', path: '/Applications/WebStorm.app/Contents/jbr' },
+    ],
+  };
+  const news = { items: [
+    { id: 'OPENJDK-2026-11-17-CVE-2026-114941', aliases: ['CVE-2026-114941'], title: 'OpenJDK hotspot/compiler — CVE-2026-114941',
+      url: 'https://openjdk.org/groups/vulnerability/advisories/2026-11-17', severity: 7.0, affectedJdkMajors: [21, 25, 27], reasonCode: 'OPENJDK_RISK_MATRIX', products: ['OpenJDK', 'Java'] },
+    { id: 'OPENJDK-2026-11-17-CVE-2026-114999', aliases: ['CVE-2026-114999'], title: 'OpenJDK legacy — CVE-2026-114999',
+      url: 'https://openjdk.org/groups/vulnerability/advisories/2026-11-17', severity: 7.5, affectedJdkMajors: [8, 11], reasonCode: 'OPENJDK_RISK_MATRIX', products: ['OpenJDK', 'Java'] },
+  ] };
+  const match = matchInventory(inventory, news);
+  // Act / Assert
+  for (const language of ['JA', 'EN']) {
+    const report = renderReport({ locale: resolveLanguage({ explicit: language }), inventory, news, match });
+    const cve25Line = report.split('\n').find(line => line.includes('- CVE-2026-114941'));
+    const cveLegacyLine = report.split('\n').find(line => line.includes('- CVE-2026-114999'));
+    assert.match(cve25Line, /25\.0\.5\.1\\\+1-b635\.117/);
+    assert.doesNotMatch(cve25Line, /17\.0\.21\.1/);
+    assert.match(cveLegacyLine, language === 'JA' ? /本Mac検出JDK \(17, 25\) は記載メジャー外/ : /Observed JDK majors \(17, 25\) outside listed majors/);
+    if (language === 'EN') assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
+  }
+});
+
+test('marketplace reference URLs accept only exact canonical extension identifiers', () => {
+  // Arrange / Act / Assert
+  assert.equal(safeSourceUrl('https://marketplace.visualstudio.com/items?itemName=coder.coder-remote'), 'https://marketplace.visualstudio.com/items?itemName=coder.coder-remote');
+  assert.equal(safeSourceUrl('https://open-vsx.org/extension/coder/coder-remote'), 'https://open-vsx.org/extension/coder/coder-remote');
+  assert.equal(safeSourceUrl(`https://chromewebstore.google.com/detail/${'a'.repeat(32)}`), `https://chromewebstore.google.com/detail/${'a'.repeat(32)}`);
+  for (const bad of [
+    'https://marketplace.visualstudio.com/items?itemName=coder.coder-remote&token=secret',
+    'https://marketplace.visualstudio.com/items?itemName=../escape',
+    'https://marketplace.visualstudio.com/items?itemName=coder.coder-remote#frag',
+    'https://open-vsx.org/extension/coder/coder-remote?token=secret',
+    `https://chromewebstore.google.com/detail/${'a'.repeat(32)}?hl=en`,
+  ]) {
+    assert.equal(safeSourceUrl(bad), null, bad);
   }
 });
