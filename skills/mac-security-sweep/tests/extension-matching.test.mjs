@@ -125,7 +125,7 @@ test('completed dependency queries never establish that an uninspected browser e
   assert.equal(result.newsAssessment[0].relevance, '確認候補');
 });
 
-test('reports show every observed extension with explicit unknown enablement and advisory coverage in both languages', () => {
+test('reports omit unscanned unmatched extensions in both languages while never leaking secret fields', () => {
   // Arrange
   const inventory = { extensions: [{ editor: 'zed', id: 'example', name: 'Example', version: '1.2.3', active: null, path: '/synthetic/zed', token: 'DO_NOT_RETAIN' }],
     browserExtensions: [{ browser: 'zen', id: 'example@extension.test', version: '2.3.4', active: false, path: '/synthetic/zen' }],
@@ -134,49 +134,118 @@ test('reports show every observed extension with explicit unknown enablement and
   const japanese = renderReport({ inventory, language: 'JA' });
   const english = renderReport({ inventory, language: 'EN' });
   // Assert
-  assert.match(japanese, /エディタ拡張・プラグイン/);
-  assert.match(japanese, /ブラウザ拡張/);
+  assert.match(japanese, /特定のエディタ本体・エディタ拡張・ブラウザ拡張を対象とするCVE・告知の一致はありませんでした/);
   assert.match(japanese, /拡張のソースコード解析や実行は行わず/);
-  assert.match(japanese, /公開脆弱性・悪性配布告知に該当するバージョン/);
-  assert.match(japanese, /example&#64;extension\.test/);
-  assert.match(japanese, /未確認（取得済み告知にID一致なし）/);
-  assert.match(english, /Extension source code was neither statically analyzed nor executed/);
-  assert.match(english, /compared against retrieved public vulnerability and malicious-distribution advisories/);
-  assert.match(english, /Unassessed; no ID match in retrieved advisories/);
-  assert.match(english, /Disabled or non-selected version/);
-  assert.match(english, /Unsupported editor/);
+  assert.match(japanese, /個別CVEと無関係な未スキャン拡張一覧はレポート本文に表示せず/);
+  assert.doesNotMatch(japanese, /未確認（取得済み告知にID一致なし）/);
+  assert.doesNotMatch(japanese, /example&#64;extension\.test/);
+  assert.match(english, /No retrieved public vulnerability or malicious-distribution advisory matched/);
+  assert.match(english, /extension source code was neither statically analyzed nor executed/);
+  assert.match(english, /Unmatched extensions are omitted from this report/);
+  assert.doesNotMatch(english, /Unassessed; no ID match in retrieved advisories/);
   assert.doesNotMatch(english, /[\u3040-\u30ff\u3400-\u9fff]/);
   assert.equal((japanese + english).includes('DO_NOT_RETAIN'), false);
 });
 
-test('installed editor applications remain visible when their plugin readers are unsupported or empty', () => {
+test('installed editor applications are shown only when matched by an advisory assessment', () => {
   // Arrange
   const inventory = { applications: [
     { name: 'Code', bundleId: 'com.microsoft.VSCode', version: '1.117.0', path: '/synthetic/Code.app', components: [{ name: 'electron', version: '40.0.0' }] },
     { name: 'Xcode', bundleId: 'com.apple.dt.Xcode', version: '27.2', path: '/synthetic/Xcode.app' },
     { name: 'Claude Code URL Handler', bundleId: 'com.anthropic.claude-code-url-handler', version: '1.0.0' },
   ] };
+  const matchedFindings = [{ id: 'security-update:com.apple.dt.Xcode:27.2', product: 'Xcode', version: '27.2', fixed: '27.2', status: '影響なし', reasonCode: 'security-release-reached',
+    installationEvidence: [{ path: '/synthetic/Xcode.app', version: '27.2' }] }];
   // Act
-  const report = renderReport({ inventory, language: 'EN' });
+  const withoutAdvisory = renderReport({ inventory, language: 'EN' });
+  const withAdvisory = renderReport({ inventory, match: { findings: matchedFindings }, language: 'EN' });
   // Assert
-  assert.match(report, /Editor applications/);
-  assert.match(report, /Code \/ com\.microsoft\.VSCode \| 1\.117\.0 \| electron 40\.0\.0/);
-  assert.match(report, /Xcode \/ com\.apple\.dt\.Xcode \| 27\.2/);
-  assert.match(report, /individual CVE applicability unassessed/);
-  assert.doesNotMatch(report, /Claude Code URL Handler/);
+  assert.doesNotMatch(withoutAdvisory, /individual CVE applicability unassessed/);
+  assert.doesNotMatch(withoutAdvisory, /Editor applications/);
+  assert.match(withAdvisory, /Editor applications \(advisory matched\)/);
+  assert.match(withAdvisory, /Xcode \/ com\.apple\.dt\.Xcode \| 27\.2/);
+  assert.match(withAdvisory, /27\.2 \(applied\)/);
+  assert.doesNotMatch(withAdvisory, /Code \/ com\.microsoft\.VSCode/);
+  assert.doesNotMatch(withAdvisory, /Claude Code URL Handler/);
 });
 
-test('a browser advisory assessment never leaks to another extension sharing the same profile path', () => {
+test('a browser advisory assessment reports only the matched extension and never leaks to another extension sharing the same profile path', () => {
   // Arrange
   const inventory = { browserExtensions: [
-    { browser: 'firefox', id: 'affected@extension.test', version: '1.2.3', path: '/synthetic/profile' },
-    { browser: 'firefox', id: 'other@extension.test', version: '1.2.3', path: '/synthetic/profile' },
+    { browser: 'firefox', id: 'affected@extension.test', version: '1.2.3', active: true, path: '/synthetic/profile' },
+    { browser: 'firefox', id: 'other@extension.test', version: '1.2.3', active: true, path: '/synthetic/profile' },
   ] };
-  const news = { items: [{ id: 'GHSA-fixture-profile', needsReview: false, affected: [{ ecosystem: 'Firefox Add-ons', name: 'affected@extension.test', versions: ['1.2.3'] }] }] };
+  const news = { items: [{ id: 'GHSA-fixture-profile', title: 'Firefox extension issue', needsReview: false, url: 'https://github.com/advisories/GHSA-fixture-profile',
+    affected: [{ ecosystem: 'Firefox Add-ons', name: 'affected@extension.test', versions: ['1.2.3'], fixed: '1.2.4' }] }] };
   // Act
   const match = matchInventory(inventory, news);
   const report = renderReport({ inventory, match, language: 'EN' });
   // Assert
-  assert.match(report.split('\n').find(line => line.includes('| firefox | affected&#64;extension.test')), /Likely affected/);
-  assert.match(report.split('\n').find(line => line.includes('| firefox | other&#64;extension.test')), /Unassessed; no ID match/);
+  const extensionSection = report.split('### Editor and browser extension observations')[1].split('### Compromise indicators')[0];
+  assert.match(report.split('\n').find(line => line.includes('firefox: affected&#64;extension.test')), /Likely affected.*1\.2\.4 \(unpatched — upgrade needed\)/);
+  assert.match(extensionSection.split('\n').find(line => line.includes('affected&#64;extension.test')), /Affected version installed \(unpatched — action needed\)/);
+  assert.match(extensionSection, /Safe remediation guide:/);
+  assert.equal(report.includes('other&#64;extension.test'), false);
+});
+
+test('bare generic extension IDs like html and Docker never match unrelated Swift or Docker Desktop advisories', () => {
+  // Arrange
+  const inventory = {
+    extensions: [
+      { editor: 'zed', id: 'html', name: 'HTML', version: '0.3.2', path: '/synthetic/zed/html' },
+      { editor: 'jetbrains', profile: 'WebStorm2026.3', id: 'Docker', name: 'Docker', version: '263.7307.215', path: '/synthetic/jb/docker' },
+    ],
+    coverage: [{ area: 'zed-extensions', status: 'complete' }, { area: 'jetbrains-profiles', status: 'complete' }, { area: 'jetbrains-extensions', status: 'complete' }],
+  };
+  const news = { items: [
+    { id: 'GHSA-4hfh-fch3-5q7p', title: 'Leaf-kit html escaping does not work on extended grapheme cluster', needsReview: false,
+      url: 'https://github.com/advisories/GHSA-4hfh-fch3-5q7p', affected: [{ ecosystem: 'swift', name: 'github.com/vapor/leaf-kit', range: '>= 1.13.0, < 1.14.1', fixed: '1.14.1' }] },
+    { id: 'docker-desktop-update', title: 'Docker Desktop 4.86.0 security update: CVE-2026-17106', url: 'https://docs.docker.com/security/security-announcements/#docker-desktop-4860' },
+  ] };
+  // Act
+  const match = matchInventory(inventory, news);
+  const report = renderReport({ inventory, match, language: 'JA' });
+  // Assert
+  assert.equal(match.findings.length, 0);
+  assert.equal(match.newsAssessment.some(item => (item.matchedProducts || []).includes('html')), false);
+  assert.equal(match.newsAssessment.some(item => (item.matchedProducts || []).includes('Docker')), false);
+  assert.match(report, /特定のエディタ本体・エディタ拡張・ブラウザ拡張を対象とするCVE・告知の一致はありませんでした/);
+});
+
+test('a VS Code extension CVE filed under npm checks installed affected, patched, absent and incomplete states', () => {
+  // Arrange
+  const advisory = {
+    id: 'GHSA-9q2g-22gh-hmgg', aliases: ['CVE-2026-69154'],
+    title: 'Coder VS Code extension allowed workspace settings to trigger command execution',
+    url: 'https://github.com/advisories/GHSA-9q2g-22gh-hmgg', needsReview: false, severity: 'HIGH',
+    affected: [{ ecosystem: 'npm', name: 'coder.coder-remote', range: '>= 0.1.20, < 1.14.6', fixed: '1.14.6' }],
+  };
+  const completeCoverage = [
+    { area: 'vscode-extensions', status: 'complete' },
+    { area: 'vscode-insiders-extensions', status: 'absent' },
+    { area: 'cursor-extensions', status: 'complete' },
+  ];
+  // Act
+  const affectedMatch = matchInventory({ extensions: [{ editor: 'vscode', id: 'coder.coder-remote', version: '1.14.5', active: true, path: '/synthetic/vscode/coder' }], coverage: completeCoverage }, { items: [advisory] });
+  const patchedMatch = matchInventory({ extensions: [{ editor: 'cursor', id: 'coder.coder-remote', version: '1.14.6', active: true, path: '/synthetic/cursor/coder' }], coverage: completeCoverage }, { items: [advisory] });
+  const absentMatch = matchInventory({ extensions: [], coverage: completeCoverage }, { items: [advisory] });
+  const partialMatch = matchInventory({ extensions: [], coverage: [{ area: 'vscode-extensions', status: 'partial', causes: ['denied'] }] }, { items: [advisory] });
+  const affectedReport = renderReport({ inventory: { extensions: [{ editor: 'vscode', id: 'coder.coder-remote', version: '1.14.5', active: true, path: '/synthetic/vscode/coder' }] }, match: affectedMatch, language: 'JA' });
+  const patchedReport = renderReport({ inventory: { extensions: [{ editor: 'cursor', id: 'coder.coder-remote', version: '1.14.6', active: true, path: '/synthetic/cursor/coder' }] }, match: patchedMatch, language: 'JA' });
+  const absentReport = renderReport({ inventory: { extensions: [] }, match: absentMatch, language: 'JA' });
+  const partialReport = renderReport({ inventory: { extensions: [], coverage: [{ area: 'vscode-extensions', status: 'partial', causes: ['denied'] }] }, match: partialMatch, language: 'JA' });
+  // Assert
+  assert.equal(affectedMatch.findings[0].status, '可能性高');
+  assert.equal(affectedMatch.extensionAdvisoryChecks[0].result, 'affected');
+  assert.match(affectedReport, /対象版を検出（修正未適用・要対応）/);
+  assert.match(affectedReport, /複数の最新ソース/);
+  assert.equal(patchedMatch.findings[0].status, '影響なし');
+  assert.equal(patchedMatch.extensionAdvisoryChecks[0].result, 'patched');
+  assert.match(patchedReport, /修正版 \(1\.14\.6\) 適用済み/);
+  assert.equal(absentMatch.findings.length, 0);
+  assert.equal(absentMatch.extensionAdvisoryChecks[0].result, 'not-installed');
+  assert.match(absentReport, /未導入（確認範囲内）/);
+  assert.equal(partialMatch.extensionAdvisoryChecks[0].result, 'coverage-incomplete');
+  assert.match(partialReport, /読取未完了のため未確認/);
+  assert.match(partialReport, /今回の脆弱性確認に関係する権限制限が 1 件あります/);
 });

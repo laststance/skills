@@ -8,33 +8,6 @@
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
-<a id="mac-security-sweep"></a>
-
-## 🛡️ mac-security-sweep — 最新の脆弱性情報を収集、実行したMacに被害がないか確認
-
-[English](docs/mac-security-sweep/README.en.md)
-
-### インストール
-
-```bash
-npx skills add -g laststance/skills --skill mac-security-sweep
-```
-
-### 使い方(お使いのAIエージェントでスキルを起動)
-
-```text
-/mac-security-sweep
-```
-
-### mac-security-sweep 動作の流れ
-
-![mac-security-sweep 動作の流れ](docs/mac-security-sweep/walkthrough.gif)
-
-[SKILL.md（スキル本文）](skills/mac-security-sweep/SKILL.md)
-
-[MP4動画をダウンロード](https://github.com/laststance/skills/raw/refs/heads/main/docs/mac-security-sweep/walkthrough.mp4) · [静止画](docs/mac-security-sweep/walkthrough-poster.png) · [操作できるHTML](docs/mac-security-sweep/walkthrough.html)
-
-
 ## Installation
 
 Install all skills:
@@ -100,7 +73,7 @@ npx skills add laststance/skills --skill visual-lint
 | [generating-codebase-wiki](skills/generating-codebase-wiki/) | Generate a local DeepWiki-style static HTML site that explains a codebase with numbered chapters, mermaid diagrams that name real symbols, and path:line citations. | — |
 | [learn-html](skills/learn-html/) | Answers a general "how does X work?" question as one self-contained interactive HTML explainer (background → intuition → mechanics → quiz). Every factual claim must be sourced — docs lookup, a live measurement, or a repo grep — and anything unverified is flagged inline rather than smoothed into confident prose. Output language follows the question's language. | [Context7 MCP](https://github.com/upstash/context7) (recommended) |
 | [locate-ui-from-code](skills/locate-ui-from-code/) | Code → screen: locate UI with on-screen highlight overlay (ring + file badge), reach logic branches (`debugger`, `if`, `useEffect`, handlers) by executing the user operations that trigger them, and capture DOM dump + highlighted screenshots. Agent runs the reach recipe itself and leaves the browser open for DevTools. Tool-agnostic — `cursor-ide-browser` MCP (Cursor), `playwright-cli` (Codex/Claude Code), chrome-devtools MCP when available. | `playwright-cli` (Codex/Claude Code), cursor-ide-browser MCP (Cursor), chrome-devtools MCP (recommended) |
-| [mac-security-sweep](skills/mac-security-sweep/) | Collects current security news before a read-only Mac inspection, then reports relevant vulnerabilities, scoped non-affected checks and compromise indicators in the conversation language. Preserves unknown coverage and keeps secrets local; remediation is proposal-only. | macOS **(required)**, [Node.js](https://nodejs.org/) 22+ **(required)**, [OSV-Scanner](https://github.com/google/osv-scanner) (recommended) |
+| [mac-security-sweep](skills/mac-security-sweep/) | Collects current security advisories before a read-only Mac inspection, reports exact patch status (fixed version applied vs. unpatched with environment-specific upgrade commands), checks installed editors/extensions only against reported extension CVEs with multi-source safe remediation, and flags permission gaps only when required for reported vulnerabilities with exact check commands and problem/safe outputs. Keeps secrets local; remediation is proposal-only. | macOS **(required)**, [Node.js](https://nodejs.org/) 22+ **(required)**, [OSV-Scanner](https://github.com/google/osv-scanner) (recommended) |
 | [pr-tour](skills/pr-tour/) | Live onboarding tour of newly implemented code. Runs the target app in a debug session — the vscode-debug-mcp bridge and playwright-cli attach to the same Chrome — pauses at curated breakpoints inside the new code while driving the real UI, narrates each stop in chat mapping UI moments to exact file:line, and writes a replayable tour artifact (before/after screenshots + deep-trace-extension replay table). | `playwright-cli` **(required)**, [Debug MCP Bridge](https://github.com/laststance/vscode-debug-mcp) **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [product-inspiration](skills/product-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [prop-drill](skills/prop-drill/) | Trace React prop-drilling paths from origin definition to leaf consumers. Shows the original prop definition as a clickable code block, the full drilling route as a table, and a Mermaid flowchart. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |

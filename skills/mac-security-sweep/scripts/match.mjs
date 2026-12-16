@@ -8,6 +8,70 @@ import { SweepError, safeDiagnostic } from './diagnostics.mjs';
 
 const STATUSES = ['確定', '可能性高', '可能性あり', '影響なし'];
 const EXTENSION_ECOSYSTEMS = new Set(['VSCode', 'JetBrains', 'Zed', 'Chrome Web Store', 'Firefox Add-ons', 'Safari', 'BrowserExtension']);
+const NUMERIC_RANGE_ECOSYSTEMS = new Set(['npm', 'PyPI', 'crates.io', 'Go']);
+const VSCODE_EXTENSION_TEXT = /\b(?:vs\s*code|vscode|visual studio code|cursor)\s+extension\b/i;
+
+/**
+ * Pure numeric final-release ecosystems where compareVersions matches ecosystem order.
+ * Linux distros, JDK, RubyGems, Maven and prerelease/epoch/post versions remain unassessed.
+ *
+ * @param ecosystem - Normalized package ecosystem name.
+ * @returns True only when numeric final-release bounds can be compared safely.
+ */
+function numericComparableEcosystem(ecosystem) {
+  return NUMERIC_RANGE_ECOSYSTEMS.has(ecosystem);
+}
+
+/**
+ * Match package names using PEP 503 normalization for PyPI and exact equality elsewhere.
+ * {@link classifyNews} and {@link matchInventory} call this to avoid missing PyPI casing/separator variants.
+ *
+ * @param ecosystem - Normalized package ecosystem name.
+ * @param left - Observed package name.
+ * @param right - Advisory target package name.
+ * @returns True when both names identify the same package in the ecosystem.
+ */
+function packageNameMatches(ecosystem, left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  if (ecosystem === 'PyPI') return left.toLowerCase().replace(/[-_.]+/g, '-') === right.toLowerCase().replace(/[-_.]+/g, '-');
+  return left === right;
+}
+
+/**
+ * Check whether an extension ID is qualified or opaque enough for free-text news matching.
+ * Prevents bare generic words like "html" or "Docker" from matching unrelated advisories.
+ *
+ * @param id - Extension or plugin identifier.
+ * @returns True for publisher.name, email-style add-on IDs, or 32-character store IDs.
+ */
+export function isQualifiedExtensionId(id) {
+  if (typeof id !== 'string') return false;
+  return /^[a-p]{32}$/.test(id)
+    || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)
+    || /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id);
+}
+
+/**
+ * Extract extension targets from a structured advisory, including VS Code/Cursor extensions filed under npm.
+ * {@link matchExtensionAdvisories} and {@link classifyNews} call this so extension CVEs are checked against editor metadata.
+ *
+ * @param item - Retrieved public advisory record.
+ * @returns Extension targets normalized to their extension ecosystem.
+ */
+function extensionTargetsForItem(item) {
+  const text = `${item.title || ''} ${item.summary || ''}`;
+  const isVsCodeNotice = VSCODE_EXTENSION_TEXT.test(text);
+  const targets = [];
+  for (const target of item.affected || []) {
+    if (!target || typeof target.name !== 'string') continue;
+    if (EXTENSION_ECOSYSTEMS.has(target.ecosystem)) {
+      targets.push(target);
+    } else if (isVsCodeNotice && target.ecosystem === 'npm' && /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(target.name)) {
+      targets.push({ ...target, ecosystem: 'VSCode', originalEcosystem: target.ecosystem });
+    }
+  }
+  return targets;
+}
 
 /**
  * 明示的な安定版の大小だけを比較する。
@@ -39,11 +103,11 @@ export function satisfiesRange(version, range) {
   for (const alternative of range.split('||')) {
     let matches = true;
     for (const term of alternative.split(',').map(x => x.trim())) {
-      const parsed = /^(<=|>=|<|>|=)?\s*(v?\d+(?:\.\d+){1,3})$/.exec(term);
+      const parsed = /^(<=|>=|<|>|==|=)?\s*(v?\d+(?:\.\d+){1,3})$/.exec(term);
       if (!parsed) { unknown = true; matches = false; break; }
       const compared = compareVersions(version, parsed[2]);
       if (compared === null) { unknown = true; matches = false; break; }
-      const operators = { '<': compared < 0, '<=': compared <= 0, '>': compared > 0, '>=': compared >= 0, '=': compared === 0 };
+      const operators = { '<': compared < 0, '<=': compared <= 0, '>': compared > 0, '>=': compared >= 0, '=': compared === 0, '==': compared === 0 };
       if (!operators[parsed[1] || '=']) matches = false;
     }
     if (matches) return true;
@@ -140,12 +204,39 @@ function extensionTargetCoverageComplete(inventory, target) {
  */
 function matchExtensionAdvisories(inventory, news) {
   const findings = [], seen = new Set();
+  const checkMap = new Map();
+  const checkPriority = { affected: 0, 'unassessed-installed': 1, patched: 2, 'outside-range': 3, 'coverage-incomplete': 4, 'not-installed': 5 };
   const records = [...(inventory.extensions || []), ...(inventory.browserExtensions || [])];
   // Free-text articles stay review candidates; only reviewed records supply affected versions.
   for (const item of [...(news.historicalAdvisories || []), ...(news.items || [])]) {
     if (item.withdrawnAt || item.needsReview !== false) continue;
-    for (const target of (item.affected || []).filter(value => EXTENSION_ECOSYSTEMS.has(value.ecosystem))) {
-      for (const extension of extensionCandidates(inventory, target)) {
+    for (const target of extensionTargetsForItem(item)) {
+      const matchedExtensions = extensionCandidates(inventory, target);
+      const checkKey = JSON.stringify([item.id, target.ecosystem, target.editor || '', target.browser || '', target.name.toLowerCase()]);
+      const rangeText = target.range || (Array.isArray(target.versions) ? target.versions.join(', ') : null);
+      const recordCheck = (result, extra = {}) => {
+        const prior = checkMap.get(checkKey);
+        const ranges = [...new Set([...(prior?.affectedRanges || []), ...(rangeText ? [rangeText] : [])])];
+        const fixedVersions = [...new Set([...(prior?.fixedVersions || []), ...(target.fixed ? [target.fixed] : [])])];
+        const matches = [...(prior?.matches || []), ...(extra.matches || [])];
+        const uniqueMatches = [...new Map(matches.map(entry => [JSON.stringify([entry.host, entry.profile, entry.id, entry.version, entry.path]), entry])).values()];
+        const nextResult = !prior || checkPriority[result] < checkPriority[prior.result] ? result : prior.result;
+        checkMap.set(checkKey, {
+          advisoryId: item.id, aliases: item.aliases || [], title: item.title || item.id, url: item.url || null,
+          ecosystem: target.ecosystem, extensionId: target.name, editor: target.editor || null, browser: target.browser || null,
+          affectedRanges: ranges, fixedVersions, fixed: fixedVersions.join(', ') || null,
+          severity: normalizeSeverity(item.severity, item.source), knownExploited: item.knownExploited === true,
+          advisoryType: advisoryKind(item), result: nextResult, matches: uniqueMatches,
+          coverageComplete: extra.coverageComplete ?? prior?.coverageComplete ?? false,
+        });
+      };
+      if (!matchedExtensions.length) {
+        const complete = extensionTargetCoverageComplete(inventory, target);
+        // Only record non-installed checks for current-window news items so historical advisories do not spam the report.
+        if ((news.items || []).includes(item)) recordCheck(complete ? 'not-installed' : 'coverage-incomplete', { coverageComplete: complete });
+        continue;
+      }
+      for (const extension of matchedExtensions) {
         const host = extension.editor || extension.browser;
         const product = `${host}${extension.profile ? ` / ${extension.profile}` : ''}: ${extension.id}`;
         const key = JSON.stringify([item.id, product, extension.version, extension.path, target.range, target.versions, target.source]);
@@ -155,13 +246,21 @@ function matchExtensionAdvisories(inventory, news) {
           : satisfiesRange(extension.version, target.range);
         const sourceUnconfirmed = typeof target.source === 'string' && (extension.sourceVerified !== true || extension.source !== target.source);
         const incident = advisoryKind(item) === 'malware';
+        const fixedReached = inRange === false && !incident && typeof target.fixed === 'string'
+          && (() => { const cmp = compareVersions(extension.version, target.fixed); return cmp !== null && cmp >= 0; })();
+        const status = inRange === true && !sourceUnconfirmed ? '可能性高' : inRange === false && !incident ? '影響なし' : '可能性あり';
+        recordCheck(status === '可能性高' ? 'affected' : status === '影響なし' ? (fixedReached ? 'patched' : 'outside-range') : 'unassessed-installed', {
+          coverageComplete: true,
+          matches: [{ host, profile: extension.profile || null, id: extension.id, name: extension.name || null, version: extension.version || null,
+            active: extension.active ?? null, registered: extension.registered ?? null, source: extension.source || null, path: extension.path || null, status }],
+        });
         findings.push({ id: `extension:${item.id}:${product}:${extension.version}`, advisoryId: item.id, aliases: item.aliases || [],
           product, version: extension.version, title: `${product} ${extension.version} — ${item.id}`,
-          status: inRange === true && !sourceUnconfirmed ? '可能性高' : inRange === false && !incident ? '影響なし' : '可能性あり',
+          status,
           reasonCode: sourceUnconfirmed ? 'extension-source-unconfirmed' : inRange === true ? 'extension-advisory-affected' : inRange === false ? 'extension-version-outside-range' : 'extension-range-unconfirmed',
           reason: sourceUnconfirmed ? '拡張IDと版は一致するが告知の配布元を検証できない。実行・窃取は未確認。'
             : inRange === true ? '拡張ID・対象ホスト・影響版が一致。無効版や残存版も保持し、実行・窃取は別途確認。'
-              : inRange === false ? 'この導入記録の版は個別告知の影響範囲外。過去の実行や他の告知は未確認。' : '拡張IDは一致するが影響版を比較できない。',
+              : inRange === false ? (fixedReached ? `導入版（${extension.version}）は修正版（${target.fixed}）適用済み。過去の実行や他の告知は未確認。` : 'この導入記録の版は個別告知の影響範囲外。過去の実行や他の告知は未確認。') : '拡張IDは一致するが影響版を比較できない。',
           sources: [item.url].filter(Boolean), localEvidence: [extension.path].filter(Boolean), evidence: [extension.path].filter(Boolean),
           scope: '端末', assessmentBasis: 'extension-advisory', historyScope: 'fetched-extension-advisories', fixed: target.fixed || null,
           severity: normalizeSeverity(item.severity, item.source), knownExploited: item.knownExploited === true, advisoryType: advisoryKind(item), incident,
@@ -169,7 +268,7 @@ function matchExtensionAdvisories(inventory, news) {
       }
     }
   }
-  return { findings, coverage: records.length ? [{ area: 'extension-advisories', status: 'partial', count: records.length,
+  return { findings, checks: [...checkMap.values()], coverage: records.length ? [{ area: 'extension-advisories', status: 'partial', count: records.length,
     reasonCode: 'extension-advisories-limited', reason: '取得済みの検証済み告知と拡張ID・対象ホストを照合。未一致・未取得を安全とせず、導入一覧は外部送信しません。' }] : [] };
 }
 
@@ -322,7 +421,7 @@ export function matchRule(inventory, rule, iocEvidence = {}) {
  * @returns 関係あり・関係なし・要確認と、その分類理由。
  */
 function classifyNews(item, inventory, packages, packageCoverage = []) {
-  const ecosystemNames = { pip: 'PyPI', rust: 'crates.io', go: 'Go', composer: 'Packagist', rubygems: 'RubyGems', maven: 'Maven', npm: 'npm', nuget: 'NuGet', erlang: 'Hex', actions: 'GitHub Actions' };
+  const ecosystemNames = { pip: 'PyPI', rust: 'crates.io', go: 'Go', composer: 'Packagist', rubygems: 'RubyGems', maven: 'Maven', npm: 'npm', nuget: 'NuGet', erlang: 'Hex', actions: 'GitHub Actions', swift: 'SwiftURL' };
   const ecosystems = new Set(['npm', 'PyPI', 'crates.io', 'Go', 'Packagist', 'RubyGems', 'Maven', 'NuGet', 'Hex', 'GitHub Actions', 'Pub', 'SwiftURL', ...EXTENSION_ECOSYSTEMS]);
   const base = { id: item.id, title: item.title, url: item.url, source: item.source, sourceId: item.sourceId,
     category: item.category, categories: item.categories || [], coverageTopics: item.coverageTopics || [], aliases: item.aliases || [],
@@ -371,10 +470,19 @@ function classifyNews(item, inventory, packages, packageCoverage = []) {
           if (!extensions.length) editorOnly = true;
           if (!extensions.length && !editorPresent && ambiguous) unknownEditor = true;
         }
-      } else if (installed.some(pkg => pkg.name === target.name && (ecosystemNames[pkg.ecosystem] || pkg.ecosystem) === ecosystem)) matched.push(target.name);
+      } else if (installed.some(pkg => packageNameMatches(ecosystem, pkg.name, target.name) && (ecosystemNames[pkg.ecosystem] || pkg.ecosystem) === ecosystem)) matched.push(target.name);
+      else if (ecosystem === 'npm' && VSCODE_EXTENSION_TEXT.test(`${item.title || ''} ${item.summary || ''}`) && /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(target.name)) {
+        const extensions = extensionCandidates(inventory, { ...target, ecosystem: 'VSCode' });
+        if (extensions.length) matched.push(target.name);
+      }
     }
-    const complete = affected.every(target => EXTENSION_ECOSYSTEMS.has(target.ecosystem) ? extensionTargetCoverageComplete(inventory, target)
-      : packageCoverage.some(row => row.area === 'package-extraction') && assessmentStatus(packageCoverage) !== 'partial');
+    const complete = affected.every(target => {
+      if (EXTENSION_ECOSYSTEMS.has(target.ecosystem)) return extensionTargetCoverageComplete(inventory, target);
+      if (target.ecosystem === 'npm' && VSCODE_EXTENSION_TEXT.test(`${item.title || ''} ${item.summary || ''}`) && /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(target.name)) {
+        return extensionTargetCoverageComplete(inventory, { ...target, ecosystem: 'VSCode' });
+      }
+      return packageCoverage.some(row => row.area === 'package-extraction') && assessmentStatus(packageCoverage) !== 'partial';
+    });
     return { ...base, relevance: unknownEditor || unknownExtensionHost || !matched.length && !complete ? '確認候補' : matched.length ? '関係あり' : '関係なし', matchedProducts: [...new Set(matched)],
       reasonCode: unknownExtensionHost ? 'news-extension-host-unconfirmed' : unknownEditor ? 'news-ambiguous-editor' : matched.length ? editorOnly ? 'news-editor-context' : 'news-structured-match' : complete ? 'news-target-not-observed' : 'news-inventory-incomplete',
       reason: !matched.length ? complete ? '今回確認したパッケージ範囲では対象名を検出していません。端末全体の不在を意味しません。' : '対象パッケージを検出していませんが、探索・照合範囲が不完全で関連性は未確認です。'
@@ -396,8 +504,8 @@ function classifyNews(item, inventory, packages, packageCoverage = []) {
     ...(inventory.applications || []).flatMap(app => /^Google Chrome/.test(app.name) ? ['Chrome'] : app.name === 'Code' || app.name === 'Visual Studio Code' ? ['VS Code'] : []),
     ...(inventory.applications || []).flatMap(app => (app.components || []).map(component => runtimeAliases[component.name] || component.name)),
     ...(inventory.runtimes || []).flatMap(runtime => ['java', 'jdk'].includes(runtime.name) ? ['Java', 'JDK', 'OpenJDK'] : [runtimeAliases[runtime.name] || runtime.name]), ...brewNames,
-    ...(inventory.extensions || []).flatMap(extension => [extension.id, { cursor: 'Cursor', vscode: 'VS Code' }[editorIdentity(extension.editor)]]),
-    ...(inventory.browserExtensions || []).map(extension => extension.id),
+    ...(inventory.extensions || []).flatMap(extension => [isQualifiedExtensionId(extension.id) ? extension.id : null, { cursor: 'Cursor', vscode: 'VS Code' }[editorIdentity(extension.editor)]]),
+    ...(inventory.browserExtensions || []).map(extension => isQualifiedExtensionId(extension.id) ? extension.id : null),
     ...(inventory.host?.osVersion ? ['macOS', 'Apple'] : []),
   ].filter(value => typeof value === 'string' && value.length >= 3 && !/^(?:code|connect|key|three|phone|apps|open|read|when|which|long)$/i.test(value));
   const corpus = [item.title, item.summary, ...(item.products || []).map(product => typeof product === 'string' ? product : product.name)].join(' ').toLowerCase();
@@ -447,37 +555,70 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
       scope: evidenceScope(hit.evidence || [], inventory) });
   }
   const packageList = packages.packages || inventory.globalPackages || [];
-  const ecosystemNames = { pip: 'PyPI', rust: 'crates.io', go: 'Go', composer: 'Packagist', rubygems: 'RubyGems', maven: 'Maven', npm: 'npm' };
+  const ecosystemNames = { pip: 'PyPI', rust: 'crates.io', go: 'Go', composer: 'Packagist', rubygems: 'RubyGems', maven: 'Maven', npm: 'npm', swift: 'SwiftURL' };
   const existing = new Set(findings.map(finding => `${finding.advisoryId}:${finding.package?.ecosystem}:${finding.package?.name}:${finding.version}`));
   const exclusions = [];
   // 構造化 Advisory だけを版照合し、記事の自然言語から自動で影響範囲を推測しない。
   for (const item of [...(news.historicalAdvisories || []), ...(news.items || [])]) {
     if (item.withdrawnAt || item.needsReview !== false) continue;
+    // Group multiple affected ranges for the same package inside one advisory so they combine as a union.
+    const groupedAffected = new Map();
     for (const affected of item.affected || []) {
       const ecosystem = ecosystemNames[affected.ecosystem] || affected.ecosystem;
-      const candidates = packageList.filter(pkg => pkg.name === affected.name && pkg.ecosystem === ecosystem);
+      if (EXTENSION_ECOSYSTEMS.has(ecosystem)) continue;
+      const groupKey = `${ecosystem}:${ecosystem === 'PyPI' ? String(affected.name || '').toLowerCase().replace(/[-_.]+/g, '-') : affected.name}`;
+      if (!groupedAffected.has(groupKey)) groupedAffected.set(groupKey, { ecosystem, name: affected.name, entries: [] });
+      groupedAffected.get(groupKey).entries.push(affected);
+    }
+    for (const { ecosystem, name, entries } of groupedAffected.values()) {
+      const candidates = packageList.filter(pkg => packageNameMatches(ecosystem, pkg.name, name) && pkg.ecosystem === ecosystem);
       for (const pkg of candidates) {
         const key = `${item.id}:${ecosystem}:${pkg.name}:${pkg.version}`;
-        // Only the reviewed numeric npm subset uses this comparator. Distro/JDK/PEP440/Ruby ordering is not SemVer.
-        const affectedVersion = Array.isArray(affected.versions) ? affected.versions.includes(pkg.version) : ecosystem === 'npm' ? satisfiesRange(pkg.version, affected.range) : null;
+        // Evaluate reviewed pure-numeric final-release ranges for npm, PyPI, crates.io and Go; distro/JDK/Ruby stay unassessed.
+        const outcomes = entries.map(affected => Array.isArray(affected.versions)
+          ? affected.versions.includes(pkg.version)
+          : numericComparableEcosystem(ecosystem) ? satisfiesRange(pkg.version, affected.range) : null);
+        const affectedVersion = outcomes.includes(true) ? true : outcomes.length > 0 && outcomes.every(value => value === false) ? false : null;
+        const fixedList = [...new Set(entries.map(entry => entry.fixed).filter(Boolean))];
+        const fixedText = fixedList.join(', ') || null;
+        const rangeLabels = entries.map(entry => entry.range || JSON.stringify(entry.versions)).join(' || ');
         if (affectedVersion === false) {
           const ids = new Set([item.id, ...(item.aliases || [])]);
           exclusions.push({ ids, ecosystem, name: pkg.name, version: pkg.version, source: item.url });
-          const conflict = findings.filter(finding => finding.package?.name === pkg.name && finding.package?.ecosystem === ecosystem && finding.version === pkg.version
+          const conflict = findings.filter(finding => packageNameMatches(ecosystem, finding.package?.name, pkg.name) && finding.package?.ecosystem === ecosystem && finding.version === pkg.version
             && [finding.advisoryId, ...(finding.aliases || [])].some(id => ids.has(id)) && ['可能性高', '確定'].includes(finding.status));
           for (const finding of conflict) {
             finding.status = finding.status === '確定' ? '確定' : '可能性あり'; finding.conflictingEvidence = true;
             finding.reasonCode = 'advisory-conflict'; finding.reason = '同じ告知・版について情報源の判定が競合。影響ありの証拠を保持し、無影響とは判定しません。';
             finding.sources = [...new Set([...finding.sources, item.url].filter(Boolean))];
           }
+          // Record non-malware structured exclusions as explicit patched/outside-range assessments when no conflict exists.
+          if (!conflict.length && advisoryKind(item) !== 'malware' && !existing.has(key)) {
+            const fixedReached = fixedList.length > 0 && fixedList.some(version => { const cmp = compareVersions(pkg.version, version); return cmp !== null && cmp >= 0; });
+            findings.push({ id: key, advisoryId: item.id, aliases: item.aliases || [], title: `${pkg.name} ${pkg.version} — ${item.id}`,
+              status: '影響なし', reasonCode: fixedReached ? 'fixed-version' : 'version-not-affected',
+              historyScope: 'fetched-structured-advisories', assessmentBasis: 'structured-advisory-range',
+              reason: fixedReached
+                ? `導入版（${pkg.version}）は修正版（${fixedText}）適用済み。記載したバージョン・配布元・告知の範囲での判定であり、他の告知や過去の実行は別確認。`
+                : `導入版（${pkg.version}）はこの告知の影響範囲外。記載したバージョン・配布元・告知の範囲での判定であり、他の告知や過去の実行は別確認。`,
+              evidence: (Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence || 'グローバル一覧']).map(location => `scan-packages.mjs: ${location}; range=${rangeLabels}`),
+              sources: [item.url].filter(Boolean), package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: fixedText,
+              advisoryType: advisoryKind(item), incident: false, severity: normalizeSeverity(item.severity, item.source), severityEvidence: item.severityEvidence || [],
+              impact: assessPackageImpact(pkg), occurrences: pkg.occurrences || [],
+              localEvidence: Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean),
+              installationEvidence: pkg.installationEvidence || [], projectActive: projectIsActive(Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean), inventory.executionContexts),
+              scope: evidenceScope(Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence || ''], inventory) });
+            existing.add(key);
+          }
           continue;
         }
-        const contradicting = exclusions.filter(entry => entry.ecosystem === ecosystem && entry.name === pkg.name && entry.version === pkg.version
+        const contradicting = exclusions.filter(entry => entry.ecosystem === ecosystem && packageNameMatches(ecosystem, entry.name, pkg.name) && entry.version === pkg.version
           && [item.id, ...(item.aliases || [])].some(id => entry.ids.has(id)));
         if (existing.has(key)) {
           const found = findings.find(finding => finding.id === key);
           if (found && advisoryKind(item) === 'malware') { found.incident = true; found.advisoryType = 'malware'; found.reason = '公開された悪性配布の版と記録が一致。入手元・実物・実行痕跡を優先確認。実行・窃取は未確定'; }
           if (found && item.severity) found.severity = item.severity;
+          if (found && !found.fixed && fixedText) found.fixed = fixedText;
           if (found) { found.aliases = [...new Set([...(found.aliases || []), ...(item.aliases || [])])]; found.sources = [...new Set([...found.sources, item.url].filter(Boolean))]; found.severityEvidence = [...(found.severityEvidence || []), ...(item.severityEvidence || [])]; }
           continue;
         }
@@ -485,8 +626,8 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
           conflictingEvidence: contradicting.length > 0, historyScope: 'fetched-structured-advisories',
           reason: contradicting.length ? '同じ告知・版について情報源の判定が競合。影響ありの証拠を保持し、無影響とは判定しません。' : affectedVersion === true ? advisoryKind(item) === 'malware' ? 'GitHubの悪性配布告知の版と記録が一致。入手元・実物・実行痕跡を優先確認。実行・窃取は未確定'
             : '構造化 GitHub Advisory の影響範囲とローカルの固定版が一致。実行・攻撃の確認ではない' : '製品は一致するが、この影響範囲の構文または版を安全に比較できない',
-          evidence: (Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence || 'グローバル一覧']).map(location => `scan-packages.mjs: ${location}; range=${affected.range || JSON.stringify(affected.versions)}`),
-          sources: [...new Set([item.url, ...contradicting.map(entry => entry.source)].filter(Boolean))], package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: affected.fixed || null,
+          evidence: (Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence || 'グローバル一覧']).map(location => `scan-packages.mjs: ${location}; range=${rangeLabels}`),
+          sources: [...new Set([item.url, ...contradicting.map(entry => entry.source)].filter(Boolean))], package: { name: pkg.name, ecosystem }, version: pkg.version, fixed: fixedText,
           advisoryType: advisoryKind(item), incident: advisoryKind(item) === 'malware', severity: normalizeSeverity(item.severity, item.source), severityEvidence: item.severityEvidence || [], impact: assessPackageImpact(pkg), occurrences: pkg.occurrences || [],
           localEvidence: Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean),
           installationEvidence: pkg.installationEvidence || [], projectActive: projectIsActive(Array.isArray(pkg.evidence) ? pkg.evidence : [pkg.evidence].filter(Boolean), inventory.executionContexts),
@@ -531,6 +672,7 @@ export function matchInventory(inventory, news, { packages = {}, rules = {}, ioc
   const aggregate = aggregateAdvisories(findings, advisoryDetails.details || []);
   findings = consolidateFindings(aggregate.groups);
   return { schemaVersion: 2, generatedAt: new Date(now).toISOString(), findings, newsAssessment, coverage,
+    extensionAdvisoryChecks: extensionAssessment.checks,
     advisoryGroups: aggregate.groups, uniqueAdvisoryCount: aggregate.uniqueAdvisoryCount, affectedTargetCount: aggregate.affectedTargetCount, advisoryTargetCount: aggregate.advisoryTargetCount,
     impact: findings.some(finding => finding.status === '確定') ? 'specific-ioc-match' : 'compromise-unconfirmed',
     counts: Object.fromEntries(STATUSES.map(status => [status, findings.filter(finding => finding.status === status).length])),

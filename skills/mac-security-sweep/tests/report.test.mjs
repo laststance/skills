@@ -488,3 +488,53 @@ test('uncertain findings and coverage gaps include action guides only when entri
     }
   }
 });
+
+test('finding tables and priority advisories show clear patch status and deduplicate fixed versions in Japanese and English', () => {
+  // Arrange
+  const news = { items: [
+    { id: 'GHSA-certifi-patched', aliases: ['CVE-2026-144304'], title: 'certifi bundles compromised root CA', severity: 'CRITICAL', url: 'https://github.com/advisories/GHSA-certifi-patched',
+      needsReview: false, affected: [{ ecosystem: 'pip', name: 'certifi', range: '>= 2019.03.09, < 2026.10.18', fixed: '2026.10.18' }] },
+  ] };
+  const packages = { packages: [{ name: 'certifi', ecosystem: 'PyPI', version: '2026.11.20', evidence: ['/fixture/certifi'] }],
+    findings: [{ id: 'GHSA-cookie-vuln', aliases: ['CVE-2026-140014'], package: { name: 'cookie', ecosystem: 'crates.io' }, version: '0.18.2', severity: 'MEDIUM', evidence: ['/fixture/Cargo.lock'] }] };
+  const details = { details: [{ id: 'GHSA-cookie-vuln', aliases: ['CVE-2026-140014'], fixed: [{ name: 'cookie', ecosystem: 'crates.io', version: '0.18.3' }, { name: 'cookie', ecosystem: 'crates.io', version: '0.18.3' }] }] };
+  const match = matchInventory({}, news, { packages, advisoryDetails: details });
+  // Act / Assert
+  for (const language of ['JA', 'EN']) {
+    const report = renderReport({ locale: resolveLanguage({ explicit: language }), news, match, details });
+    if (language === 'JA') {
+      assert.match(report, /0\.18\.3（未適用・要更新）/);
+      assert.doesNotMatch(report, /0\.18\.3, 0\.18\.3/);
+      assert.match(report, /2026\.10\.18（適用済み）/);
+      assert.match(report, /修正版\(2026\.10\.18\)適用済み: certifi 2026\.11\.20/);
+    } else {
+      assert.match(report, /0\.18\.3 \(unpatched — upgrade needed\)/);
+      assert.doesNotMatch(report, /0\.18\.3, 0\.18\.3/);
+      assert.match(report, /2026\.10\.18 \(applied\)/);
+      assert.match(report, /Patched \(2026\.10\.18 applied\): certifi 2026\.11\.20/);
+      assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
+    }
+  }
+});
+
+test('unrelated permission-denied areas explicitly state that no extra privileges or manual commands are needed', () => {
+  // Arrange
+  const inventory = { coverage: [
+    { area: 'edge-extensions', status: 'partial', causes: ['denied'], count: 0 },
+    { area: 'brave-extensions', status: 'partial', causes: ['denied'], count: 0 },
+  ] };
+  // Act / Assert
+  for (const language of ['JA', 'EN']) {
+    const report = renderReport({ locale: resolveLanguage({ explicit: language }), inventory, match: { findings: [], coverage: inventory.coverage, extensionAdvisoryChecks: [] } });
+    if (language === 'JA') {
+      assert.match(report, /権限制限の要否: 今回の脆弱性確認に直結する権限制限はありません/);
+      assert.match(report, /追加権限の付与や手動コマンド実行は不要/);
+      assert.match(report, /権限制限により読取不可/);
+    } else {
+      assert.match(report, /Permission check: No permission restriction directly blocks verification/);
+      assert.match(report, /no extra privileges or manual commands are required/);
+      assert.match(report, /Access denied by permissions/);
+      assert.doesNotMatch(report, /[\u3040-\u30ff\u3400-\u9fff]/);
+    }
+  }
+});

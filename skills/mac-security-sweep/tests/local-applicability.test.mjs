@@ -321,3 +321,71 @@ test('整数精度を超える版を丸めて修正版と同一扱いしない',
   assert.equal(result.status, '可能性あり');
   assert.equal(result.reasonCode, 'rule-version-unsupported');
 });
+
+test('PyPIの純粋数値リリース版は修正版適用済み・影響範囲外・未適用を判定しPEP440特殊表記は未確認を保つ', () => {
+  // Arrange
+  const packages = { packages: [
+    { name: 'certifi', ecosystem: 'PyPI', version: '2026.11.20', evidence: ['/fixture/certifi/METADATA'] },
+    { name: 'filelock', ecosystem: 'PyPI', version: '3.25.2', evidence: ['/fixture/filelock/METADATA'] },
+    { name: 'Werkzeug', ecosystem: 'PyPI', version: '3.1.7', evidence: ['/fixture/werkzeug/METADATA'] },
+    { name: 'prerelease-pkg', ecosystem: 'PyPI', version: '2026.10.18a1', evidence: ['/fixture/pre/METADATA'] },
+    { name: 'epoch-pkg', ecosystem: 'PyPI', version: '1!2026.11.20', evidence: ['/fixture/epoch/METADATA'] },
+    { name: 'post-pkg', ecosystem: 'PyPI', version: '2026.11.20.post1', evidence: ['/fixture/post/METADATA'] },
+    { name: 'dev-pkg', ecosystem: 'PyPI', version: '2026.11.20.dev0', evidence: ['/fixture/dev/METADATA'] },
+  ] };
+  const news = { items: [
+    { id: 'GHSA-certifi-calver', aliases: ['CVE-2026-144304'], needsReview: false, url: 'https://github.com/advisories/GHSA-certifi-calver',
+      affected: [{ ecosystem: 'pip', name: 'certifi', range: '>= 2019.03.09, < 2026.10.18', fixed: '2026.10.18' }] },
+    { id: 'GHSA-filelock-below', aliases: ['CVE-2026-144349'], needsReview: false, url: 'https://github.com/advisories/GHSA-filelock-below',
+      affected: [{ ecosystem: 'pip', name: 'filelock', range: '>= 4.2.1, <= 4.2.12', fixed: '4.3.0' }] },
+    { id: 'GHSA-filelock-vuln', aliases: ['CVE-2026-144350'], needsReview: false, url: 'https://github.com/advisories/GHSA-filelock-vuln',
+      affected: [{ ecosystem: 'pip', name: 'filelock', range: '< 4.3.0', fixed: '4.3.0' }] },
+    { id: 'GHSA-werkzeug-case', aliases: ['CVE-2026-102598'], needsReview: false, url: 'https://github.com/advisories/GHSA-werkzeug-case',
+      affected: [{ ecosystem: 'pip', name: 'werkzeug', range: '< 3.1.8', fixed: '3.1.8' }] },
+    { id: 'GHSA-pre', needsReview: false, affected: [{ ecosystem: 'pip', name: 'prerelease-pkg', range: '< 2026.10.18', fixed: '2026.10.18' }] },
+    { id: 'GHSA-epoch', needsReview: false, affected: [{ ecosystem: 'pip', name: 'epoch-pkg', range: '< 2026.10.18', fixed: '2026.10.18' }] },
+    { id: 'GHSA-post', needsReview: false, affected: [{ ecosystem: 'pip', name: 'post-pkg', range: '< 2026.10.18', fixed: '2026.10.18' }] },
+    { id: 'GHSA-dev', needsReview: false, affected: [{ ecosystem: 'pip', name: 'dev-pkg', range: '< 2026.10.18', fixed: '2026.10.18' }] },
+  ] };
+  // Act
+  const result = matchInventory({}, news, { packages, now: new Date(NOW) });
+  const byPkg = name => result.findings.filter(row => row.package?.name === name);
+  // Assert
+  assert.deepEqual(byPkg('certifi').map(row => [row.status, row.reasonCode, row.fixed]), [['影響なし', 'fixed-version', '2026.10.18']]);
+  assert.deepEqual(byPkg('filelock').map(row => [row.advisoryId, row.status, row.reasonCode]), [
+    ['CVE-2026-144349', '影響なし', 'version-not-affected'],
+    ['CVE-2026-144350', '可能性高', 'package-advisory-affected'],
+  ]);
+  assert.deepEqual(byPkg('Werkzeug').map(row => [row.status, row.reasonCode, row.fixed]), [['可能性高', 'package-advisory-affected', '3.1.8']]);
+  for (const name of ['prerelease-pkg', 'epoch-pkg', 'post-pkg', 'dev-pkg']) {
+    assert.deepEqual(byPkg(name).map(row => [row.status, row.reasonCode]), [['可能性あり', 'package-range-unsupported']]);
+  }
+});
+
+test('crates.ioとGoの純粋数値版および同一告知内の複数影響範囲を順序非依存で判定する', () => {
+  // Arrange
+  const packages = { packages: [
+    { name: 'cookie', ecosystem: 'crates.io', version: '0.18.3', evidence: ['/fixture/Cargo.lock'] },
+    { name: 'example.org/mod', ecosystem: 'Go', version: 'v1.2.0', evidence: ['/fixture/go.sum'] },
+    { name: 'multi-pkg', ecosystem: 'PyPI', version: '2.5.0', evidence: ['/fixture/uv.lock'] },
+  ] };
+  const multiRanges = [
+    { ecosystem: 'pip', name: 'multi-pkg', range: '< 1.0.0', fixed: '1.0.0' },
+    { ecosystem: 'pip', name: 'multi-pkg', range: '>= 2.0.0, < 3.0.0', fixed: '3.0.0' },
+  ];
+  const makeNews = ranges => ({ items: [
+    { id: 'GHSA-rust-fixed', needsReview: false, affected: [{ ecosystem: 'rust', name: 'cookie', range: '< 0.18.3', fixed: '0.18.3' }] },
+    { id: 'GHSA-go-vuln', needsReview: false, affected: [{ ecosystem: 'go', name: 'example.org/mod', range: '< v1.2.1', fixed: 'v1.2.1' }] },
+    { id: 'GHSA-multi-range', needsReview: false, affected: ranges },
+  ] });
+  // Act
+  const first = matchInventory({}, makeNews(multiRanges), { packages, now: new Date(NOW) });
+  const reversed = matchInventory({}, makeNews([...multiRanges].reverse()), { packages, now: new Date(NOW) });
+  // Assert
+  assert.deepEqual(first.findings.find(row => row.package?.name === 'cookie').status, '影響なし');
+  assert.deepEqual(first.findings.find(row => row.package?.name === 'cookie').reasonCode, 'fixed-version');
+  assert.deepEqual(first.findings.find(row => row.package?.name === 'example.org/mod').status, '可能性高');
+  assert.deepEqual(first.findings.find(row => row.package?.name === 'multi-pkg').status, '可能性高');
+  assert.deepEqual(reversed.findings.find(row => row.package?.name === 'multi-pkg').status, '可能性高');
+  assert.equal(first.findings.find(row => row.package?.name === 'multi-pkg').conflictingEvidence, false);
+});

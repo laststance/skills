@@ -30,5 +30,3 @@ preloadはfetch/http/https/net.Socket/tls/dnsとundiciのsocket経路を拒否�
 公開前に、全F01〜F11と全readerの受入条件、既存テスト、payload境界、保存済み4種類の合成レポート、実CLI終了値、現コードの独立reviewを確認する。合成例は `node --import ./tests/deny-network.mjs tests/generate-report-examples.mjs` で生成する。実機未確認の環境はfixtureと明記する。最後にbundle全体のbyte identityと回帰を確認し、部分実装をcanonical installへ同期しない。
 
 実機によるモデル比較では、同一実装と走査設定を使い、モデルごとに私有profileを分ける。実際のホームを変更せず、各モデルが最新情報を取得して保存済み結果を読む。匿名APIの同一IP制限を考慮して順番に実行し、取得制限の解除前に同じ失敗を繰り返さない。合成fixtureの陽性や対象外判定を実機の結果と混同せず、少数モデルでの成功を全モデルの保証にしない。
-
-解説動画は操作を録画し、書き出したMP4からフレームを抽出して確認する。縮小モーション、画面幅、拡大表示、非表示時の停止について、実操作とエミュレーションを検証記録で区別する。

@@ -22,7 +22,7 @@ The local scan is incomplete. Only completed observations are shown.
 
 For each advisory, compare primary-source conditions with the observed installation. Include pending assessments in the chat report.
 
-- example 1.0.0: synthetic security advisory (Rated high or critical / Related installation recorded) [Source](https://github.com/advisories/GHSA-fixture-positive)
+- example 1.0.0: synthetic security advisory (Rated high or critical / Related installation recorded / Unpatched: example 1.0.0) [Source](https://github.com/advisories/GHSA-fixture-positive)
 
 ## Results for this Mac
 
@@ -51,15 +51,9 @@ Assessment count: 1. [Complete evidence](evidence.json). A lockfile record does 
 
 ### Editor and browser extension observations
 
-Assessment method: Extension source code was neither statically analyzed nor executed. Only installation metadata (extension ID, version, host and enablement) was read and compared against retrieved public vulnerability and malicious-distribution advisories. Installation records, enablement and retained versions are distinct observations; extensions without a matching advisory ID remain unassessed, and the installed inventory was not sent externally.
+No retrieved public vulnerability or malicious-distribution advisory matched a specific editor application, editor extension or browser extension (metadata checked locally: 0 editors, 0 editor extensions, 0 browser extensions; extension source code was neither statically analyzed nor executed, and the installed inventory was not sent externally).
 
-#### Editor extensions and plugins
-
-No installation records were collected in this run. This does not establish absence or safety.
-
-#### Browser extensions
-
-No installation records were collected in this run. This does not establish absence or safety.
+Unmatched extensions are omitted from this report and retained locally in [Complete evidence](evidence.json).
 
 ### Compromise indicators
 

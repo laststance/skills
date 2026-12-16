@@ -1353,6 +1353,7 @@
         "status": "complete"
       }
     ],
+    "extensionAdvisoryChecks": [],
     "findings": [
       {
         "advisoryId": "GHSA-fixture-positive",
