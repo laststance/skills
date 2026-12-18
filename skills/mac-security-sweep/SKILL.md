@@ -28,7 +28,7 @@ Follow these 4 rules without exception:
   SINCE=$(/bin/date -u "-v-$((DAYS - 1))d" +%Y-%m-%d)
   ```
 - **Optional argument** narrows or overrides the sweep:
-  - **Advisory ID** (`CVE-YYYY-NNNN+` or `GHSA-xxxx-xxxx-xxxx`; normalize `CVE-*` to uppercase and `GHSA-*` to uppercase `GHSA-` prefix with lowercase suffix, and validate strictly against `^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[a-z0-9]{4}){3})$`): inspect only that advisory. Reject malformed IDs instead of querying.
+  - **Advisory ID** (`CVE-YYYY-NNNN+` or `GHSA-xxxx-xxxx-xxxx`; normalize `CVE-*` to uppercase and `GHSA-*` to uppercase `GHSA-` prefix with lowercase suffix, and validate strictly against `^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$`): inspect only that advisory. Reject malformed IDs instead of querying.
   - **Software or package name** (e.g., `Next.js`, `ImageMagick`, `PHP`; optionally paired with a window like `Next.js 14d`): inspect recent advisories for that software. For package-ecosystem queries (`affects=`), resolve display names to exact registry package name(s) first (e.g., `Next.js` → `next`) and URL-encode them; for non-package OS/CLI/browser software (`ImageMagick`, `PHP`, `OpenSSL`, browsers, macOS), do not rely on `affects=`.
   - **Custom day window** (e.g., `14d`, `3d`, validated integer `1`–`365`): set `DAYS=<N>` before computing `SINCE`.
 
@@ -60,9 +60,9 @@ Follow these 4 rules without exception:
   # validate JSON/HTML completeness, follow GitHub link rel="next" (max 5 pages), and print compact rows.
   ```
 - **Verify transfer integrity, HTTP status, and pagination**:
-  - Require `rc == 0` AND every expected label (`kev`, `gh-rev`, `gh-mal`, `apple`) in `$tmp/status.tsv` to report `http_code == 200` and `exitcode == 0`, plus schema-level payload integrity (CISA KEV parses as JSON with a `.vulnerabilities` array; GitHub Advisories parses as a JSON array — or an object matching the requested `GHSA-*` for `/advisories/<GHSA>`; Apple HTML contains both closing `</html>` and Apple security release content, not an error page). Never treat missing status rows, non-zero `exitcode`, non-200 HTTP codes, or truncated/unparseable/unexpected-schema payloads as "no advisories". If GitHub returns `403`/`429`, skip without authenticating and record the unavailable source.
+  - Require `rc == 0` AND every expected label (`kev`, `gh-rev`, `gh-mal`, `apple`) in `$tmp/status.tsv` to report `http_code == 200` and `exitcode == 0`, plus schema-level payload integrity (CISA KEV parses as JSON with a `.vulnerabilities` array whose length equals `.count` and entries carrying `cveID` and `dateAdded`; GitHub Advisories parses as a JSON array with entries carrying `ghsa_id`, or an object with matching `ghsa_id` for `/advisories/<GHSA>`; Apple HTML contains both closing `</html>` and Apple security release content, not an error page). Never treat missing status rows, non-zero `exitcode`, non-200 HTTP codes, or truncated/unparseable/unexpected-schema payloads as "no advisories". If GitHub returns `403`/`429`, skip without authenticating and record the unavailable source.
   - For window-based and named-software GitHub queries, always pass explicit `type=reviewed` and `type=malware`, `updated=%3E%3D${SINCE}`, and `sort=updated` (omitting `type=` misses malware; `severity=` without `type=reviewed` returns unreviewed entries; `sort=updated` prioritizes recently revised advisories). Omit `updated>=` and CISA KEV `dateAdded >= $SINCE` for explicit `CVE-*` / `GHSA-*` lookups so older advisories are not excluded.
-  - Check each GitHub `.hdr` **case-insensitively** on the final response headers (HTTP/2 uses lowercase `link:`, strip `\r`) for `rel="next"` pointing to `https://api.github.com/`, and follow up to **5 pages total** per query (using `/usr/bin/curl -q` with `-w '%{http_code}\t%{exitcode}\n'`); if `rel="next"` still remains after page 5, mark that source as truncated.
+  - Check each GitHub `.hdr` **case-insensitively** on the final response headers (HTTP/2 uses lowercase `link:`, strip `\r`) for `rel="next"`: if its URL does not match `https://api.github.com/` or is malformed, do not follow it and mark that source incomplete immediately; otherwise follow up to **5 pages total** per query (using `/usr/bin/curl -q` with `-w '%{http_code}\t%{exitcode}\n'`), and if `rel="next"` still remains after page 5, mark that source as truncated.
 - **Pre-filter raw JSON in shell**: Use `/usr/bin/jq` (macOS 15+) or fall back to `/usr/bin/osascript -l JavaScript` (all macOS versions) to filter CISA KEV by `dateAdded >= $SINCE` (or by exact `cveID` on explicit `CVE-*` lookups) and print only compact fields. Never invoke `/usr/bin/python3` unless `/usr/bin/xcode-select -p >/dev/null 2>&1` passes (avoids the Xcode CLT install dialog).
 - **Supplement with web search** (when available) for major macOS, browser (Chrome, Firefox, Safari), runtime/CLI (Node.js, Python, Ruby, PHP, Java, OpenSSL, ImageMagick, Docker, Homebrew), and package-ecosystem (npm, PyPI, Cargo) advisories in the window.
 - Record per advisory: ID (`CVE`/`GHSA` or official title), category (`vulnerability` or `malware`), software/package + ecosystem, affected version range, fixed version (or `none` if malware/unpatched), and primary official URL.
@@ -72,13 +72,14 @@ Follow these 4 rules without exception:
 - **Do not rely on `mdfind` or `system_profiler SPApplicationsDataType`** as sole or negative evidence — Spotlight indexing can be disabled or exclude folders and silently return 0 results with exit 0.
 - **Discover local state once per sweep** (avoid N+1 `find` calls per CVE). Inspect whatever installation paths exist on this Mac rather than restricting checks to a hardcoded list of version managers or products:
   - **OS version**: `/usr/bin/sw_vers`
-  - **Installed `.app` bundles** (includes Cryptexes Safari; `set -o pipefail` preserves `find` errors; `-H` handles symlinked app roots while symlinked `.app` entries are restricted to trusted install roots and symlinked `Contents`/`Info.plist` are rejected):
+  - **Installed `.app` bundles** (includes Cryptexes Safari; `set -o pipefail` preserves `find` errors; symlinked app roots are logged and skipped instead of followed outside trusted roots, symlinked `.app` entries are restricted to trusted install roots, and symlinked `Contents`/`Info.plist` are rejected):
     ```bash
     set -o pipefail
     (
       rc=0
       for d in /Applications "$HOME/Applications" /System/Applications /System/Volumes/Preboot/Cryptexes/App/System/Applications; do
-        if [ -d "$d" ]; then /usr/bin/find -H "$d" -maxdepth 2 -name '*.app' -prune -print0 || rc=1; fi
+        if [ -L "$d" ]; then printf "SKIP_SYMLINK_ROOT\t%s\n" "$d" >&2; rc=1; continue; fi
+        if [ -d "$d" ]; then /usr/bin/find "$d" -maxdepth 2 -name '*.app' -prune -print0 || rc=1; fi
       done
       exit "$rc"
     ) | /usr/bin/xargs -0 -P 8 -n 1 /bin/sh -c '
@@ -101,7 +102,7 @@ Follow these 4 rules without exception:
       printf "%s\t%s\t%s\n" "$1" "$id" "$v"
     ' _
     ```
-    Propagate non-zero exit status or `NON_REGULAR_PLIST`/`UNREADABLE_PLIST` stderr (when relevant to an active advisory) to incomplete coverage. For targeted app advisories not found at `-maxdepth 2` in those 4 roots, run a targeted deeper check (or note the checked roots in the footer).
+    Propagate non-zero exit status or `SKIP_SYMLINK_ROOT`/`NON_REGULAR_PLIST`/`MISSING_PLIST`/`UNREADABLE_PLIST` stderr (when relevant to an active advisory) to `❓ Unverified` / incomplete coverage. For targeted app advisories not found at `-maxdepth 2` in those 4 roots, run a targeted deeper check (or note the checked roots in the footer).
   - **Project manifests** (`set -o pipefail` preserves `find`/`stat`/`grep` errors; single-pass pruned `find -H` with `-type f` skips symlinks and FIFOs; single `stat -f "%f %z"` checks APFS `SF_DATALESS` `0x40000000` and `>20 MiB` explicitly and returns non-zero after finishing its batch if any manifest was skipped/unreadable; write one non-empty package name per line to `"$tmp/pkgs.txt"` inside a `trap 'rm -rf "$tmp"' EXIT` `mktemp -d` — skip `grep` if empty, never include blank lines, and include PEP 503 `-`/`_`/`.` variants for Python packages — so `grep -l --null -i -F -f` preserves NUL-delimited paths, avoids shell quoting bugs, and separates no-match `rc=1` from read errors `rc>=2`):
     ```bash
     set -o pipefail
