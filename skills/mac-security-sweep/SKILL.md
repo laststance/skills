@@ -21,11 +21,11 @@ Follow these 4 rules without exception:
 
 ## Step 1: Resolve Scope from Arguments
 
-- **Default window**: rolling last **7 days** computed once from current UTC date (`SINCE` through `TODAY`, inclusive):
+- **Default window**: last **7 UTC calendar days** (`SINCE` through `TODAY`, inclusive; subtract `DAYS - 1`):
   ```bash
   DAYS=7
   TODAY=$(/bin/date -u +%Y-%m-%d)
-  SINCE=$(/bin/date -u "-v-${DAYS}d" +%Y-%m-%d)
+  SINCE=$(/bin/date -u "-v-$((DAYS - 1))d" +%Y-%m-%d)
   ```
 - **Optional argument** narrows or overrides the sweep:
   - **Advisory ID** (`CVE-YYYY-NNNN+` or `GHSA-xxxx-xxxx-xxxx`; normalize `CVE-` uppercase and `GHSA-` suffix lowercase, and validate strictly against `^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[a-z0-9]{4}){3})$`): inspect only that advisory. Reject malformed IDs instead of querying.
@@ -42,7 +42,7 @@ Follow these 4 rules without exception:
   set -u
   tmp=$(/usr/bin/mktemp -d) || exit 1
   trap 'rm -rf "$tmp"' EXIT
-  SINCE=$(/bin/date -u "-v-${DAYS:-7}d" +%Y-%m-%d)
+  SINCE=$(/bin/date -u "-v-$(( ${DAYS:-7} - 1 ))d" +%Y-%m-%d)
 
   rc=0
   /usr/bin/curl -q --parallel --parallel-max 6 \
@@ -61,7 +61,7 @@ Follow these 4 rules without exception:
   ```
 - **Verify transfer integrity, HTTP status, and pagination**:
   - Check `rc`, each `.hdr` final status (`awk 'tolower($1) ~ /^http\// {c=$2} END {print c+0}'`), and payload integrity (valid JSON parse for KEV/GitHub; closing `</html>` for Apple HTML). Never treat non-200, truncated/unparseable payloads, or non-zero `rc` as "no advisories". If GitHub returns `403`/`429`, skip without authenticating and record the unavailable source.
-  - Always query GitHub with explicit `type=reviewed` and `type=malware`, `updated=%3E%3D${SINCE}`, and `sort=updated` (omitting `type=` misses malware; `severity=` without `type=reviewed` returns unreviewed entries; `sort=updated` prioritizes recently revised advisories).
+  - For window-based and named-software GitHub queries, always pass explicit `type=reviewed` and `type=malware`, `updated=%3E%3D${SINCE}`, and `sort=updated` (omitting `type=` misses malware; `severity=` without `type=reviewed` returns unreviewed entries; `sort=updated` prioritizes recently revised advisories). Omit `updated>=` for explicit `CVE-*` / `GHSA-*` lookups so older advisories are not excluded.
   - If a GitHub `.hdr` has `Link: ... rel="next"` pointing to `https://api.github.com/`, follow up to **3 pages total** per query (using `/usr/bin/curl -q`); if `rel="next"` still remains after page 3, mark that source as truncated.
 - **Pre-filter raw JSON in shell**: Use `/usr/bin/jq` (macOS 15+) or fall back to `/usr/bin/osascript -l JavaScript` (all macOS versions) to filter CISA KEV by `dateAdded >= $SINCE` and print only compact fields. Never invoke `/usr/bin/python3` unless `/usr/bin/xcode-select -p >/dev/null 2>&1` passes (avoids the Xcode CLT install dialog).
 - **Supplement with web search** (when available) for major macOS, browser (Chrome, Firefox, Safari), runtime/CLI (Node.js, Python, Ruby, PHP, Java, OpenSSL, ImageMagick, Docker, Homebrew), and package-ecosystem (npm, PyPI, Cargo) advisories in the window.
