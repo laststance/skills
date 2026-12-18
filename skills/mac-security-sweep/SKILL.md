@@ -35,7 +35,7 @@ Follow these 4 rules without exception:
 ## Step 2: Gather Public CVEs & Advisories
 
 - **Targeted queries**:
-  - Single validated `CVE-*` / `GHSA-*`: fetch unauthenticated with `/usr/bin/curl -q` (`-H "Accept: application/vnd.github+json"`, checking HTTP status and curl exit code) from `https://api.github.com/advisories?cve_id=<CVE>` (plus CISA KEV for `CVE-*` as an unthrottled fallback) or `https://api.github.com/advisories/<GHSA>`, plus the primary vendor advisory via web search. Require the response to contain the requested ID (an HTTP `404` or empty `[]` without a located primary vendor advisory is `❓ Unverified`, never clean).
+  - Single validated `CVE-*` / `GHSA-*`: fetch unauthenticated with `/usr/bin/curl -q` (`-H "Accept: application/vnd.github+json"`, checking HTTP status and curl exit code) from `https://api.github.com/advisories?cve_id=<CVE>` (plus CISA KEV matched by `cveID` across the full catalog — omitting `dateAdded >= $SINCE` — as an unthrottled fallback for `CVE-*`) or `https://api.github.com/advisories/<GHSA>`, plus the primary vendor advisory via web search. Require the response to contain the requested ID (an HTTP `404` or empty `[]` without a located primary vendor advisory is `❓ Unverified`, never clean).
   - Named software/package: if it maps to ecosystem package name(s), query `https://api.github.com/advisories?type=reviewed&affects=<pkg>&updated=%3E%3D${SINCE}&sort=updated&per_page=100` (and `type=malware&affects=<pkg>`) using exact URL-encoded package names (e.g., `next`, not `Next.js`); always combine with CISA KEV, Apple Support (if Apple software), and web search (then fetch any discovered `CVE-*` via `cve_id=`).
 - **Default sweep**: Run fetch, HTTP/exit-code/parse verification, pagination, and compact summary extraction in **one shell invocation** so `trap 'rm -rf "$tmp"' EXIT` cleans up only after output is printed (repeat per-URL options and `-w` after each `--next` because `--next` resets them; `curl --parallel` can exit `0` even when individual transfers fail, so record per-transfer `%{http_code}` and `%{exitcode}`):
   ```bash
@@ -60,10 +60,10 @@ Follow these 4 rules without exception:
   # validate JSON/HTML completeness, follow GitHub link rel="next" (max 5 pages), and print compact rows.
   ```
 - **Verify transfer integrity, HTTP status, and pagination**:
-  - Require `rc == 0` AND every expected label (`kev`, `gh-rev`, `gh-mal`, `apple`) in `$tmp/status.tsv` to report `http_code == 200` and `exitcode == 0`, plus payload integrity (valid JSON parse for KEV/GitHub; closing `</html>` for Apple HTML). Never treat missing status rows, non-zero `exitcode`, non-200 HTTP codes, or truncated/unparseable payloads as "no advisories". If GitHub returns `403`/`429`, skip without authenticating and record the unavailable source.
-  - For window-based and named-software GitHub queries, always pass explicit `type=reviewed` and `type=malware`, `updated=%3E%3D${SINCE}`, and `sort=updated` (omitting `type=` misses malware; `severity=` without `type=reviewed` returns unreviewed entries; `sort=updated` prioritizes recently revised advisories). Omit `updated>=` for explicit `CVE-*` / `GHSA-*` lookups so older advisories are not excluded.
+  - Require `rc == 0` AND every expected label (`kev`, `gh-rev`, `gh-mal`, `apple`) in `$tmp/status.tsv` to report `http_code == 200` and `exitcode == 0`, plus schema-level payload integrity (CISA KEV parses as JSON with a `.vulnerabilities` array; GitHub Advisories parses as a JSON array — or an object matching the requested `GHSA-*` for `/advisories/<GHSA>`; Apple HTML contains both closing `</html>` and Apple security release content, not an error page). Never treat missing status rows, non-zero `exitcode`, non-200 HTTP codes, or truncated/unparseable/unexpected-schema payloads as "no advisories". If GitHub returns `403`/`429`, skip without authenticating and record the unavailable source.
+  - For window-based and named-software GitHub queries, always pass explicit `type=reviewed` and `type=malware`, `updated=%3E%3D${SINCE}`, and `sort=updated` (omitting `type=` misses malware; `severity=` without `type=reviewed` returns unreviewed entries; `sort=updated` prioritizes recently revised advisories). Omit `updated>=` and CISA KEV `dateAdded >= $SINCE` for explicit `CVE-*` / `GHSA-*` lookups so older advisories are not excluded.
   - Check each GitHub `.hdr` **case-insensitively** on the final response headers (HTTP/2 uses lowercase `link:`, strip `\r`) for `rel="next"` pointing to `https://api.github.com/`, and follow up to **5 pages total** per query (using `/usr/bin/curl -q` with `-w '%{http_code}\t%{exitcode}\n'`); if `rel="next"` still remains after page 5, mark that source as truncated.
-- **Pre-filter raw JSON in shell**: Use `/usr/bin/jq` (macOS 15+) or fall back to `/usr/bin/osascript -l JavaScript` (all macOS versions) to filter CISA KEV by `dateAdded >= $SINCE` and print only compact fields. Never invoke `/usr/bin/python3` unless `/usr/bin/xcode-select -p >/dev/null 2>&1` passes (avoids the Xcode CLT install dialog).
+- **Pre-filter raw JSON in shell**: Use `/usr/bin/jq` (macOS 15+) or fall back to `/usr/bin/osascript -l JavaScript` (all macOS versions) to filter CISA KEV by `dateAdded >= $SINCE` (or by exact `cveID` on explicit `CVE-*` lookups) and print only compact fields. Never invoke `/usr/bin/python3` unless `/usr/bin/xcode-select -p >/dev/null 2>&1` passes (avoids the Xcode CLT install dialog).
 - **Supplement with web search** (when available) for major macOS, browser (Chrome, Firefox, Safari), runtime/CLI (Node.js, Python, Ruby, PHP, Java, OpenSSL, ImageMagick, Docker, Homebrew), and package-ecosystem (npm, PyPI, Cargo) advisories in the window.
 - Record per advisory: ID (`CVE`/`GHSA` or official title), category (`vulnerability` or `malware`), software/package + ecosystem, affected version range, fixed version (or `none` if malware/unpatched), and primary official URL.
 
@@ -72,8 +72,9 @@ Follow these 4 rules without exception:
 - **Do not rely on `mdfind` or `system_profiler SPApplicationsDataType`** as sole or negative evidence — Spotlight indexing can be disabled or exclude folders and silently return 0 results with exit 0.
 - **Discover local state once per sweep** (avoid N+1 `find` calls per CVE). Inspect whatever installation paths exist on this Mac rather than restricting checks to a hardcoded list of version managers or products:
   - **OS version**: `/usr/bin/sw_vers`
-  - **Installed `.app` bundles** (includes Cryptexes Safari; `-H` handles symlinked app roots while parallel `plutil` avoids BSD `xargs -I{}` path truncation and rejects symlinked `Contents`/`Info.plist`):
+  - **Installed `.app` bundles** (includes Cryptexes Safari; `set -o pipefail` preserves `find` errors; `-H` handles symlinked app roots while symlinked `.app` entries are restricted to trusted install roots and symlinked `Contents`/`Info.plist` are rejected):
     ```bash
+    set -o pipefail
     (
       rc=0
       for d in /Applications "$HOME/Applications" /System/Applications /System/Volumes/Preboot/Cryptexes/App/System/Applications; do
@@ -81,6 +82,10 @@ Follow these 4 rules without exception:
       done
       exit "$rc"
     ) | /usr/bin/xargs -0 -P 8 -n 1 /bin/sh -c '
+      if [ -L "$1" ]; then
+        r=$(cd -P -- "$1" 2>/dev/null && pwd -P) || { printf "NON_REGULAR_PLIST\t%s\n" "$1" >&2; exit 0; }
+        case "$r" in /Applications/*|/System/*|/opt/homebrew/Caskroom/*|/usr/local/Caskroom/*|"$HOME"/Applications/*) ;; *) printf "NON_REGULAR_PLIST\t%s\n" "$1" >&2; exit 0 ;; esac
+      fi
       p="$1/Contents/Info.plist"
       if [ -L "$1/Contents" ] || [ -L "$p" ]; then printf "NON_REGULAR_PLIST\t%s\n" "$1" >&2; exit 0; fi
       if [ ! -e "$p" ]; then printf "MISSING_PLIST\t%s\n" "$1" >&2; exit 0; fi
@@ -96,9 +101,10 @@ Follow these 4 rules without exception:
       printf "%s\t%s\t%s\n" "$1" "$id" "$v"
     ' _
     ```
-    For targeted app advisories not found at `-maxdepth 2` in those 4 roots, run a targeted deeper check (or note the checked roots in the footer).
-  - **Project manifests** (single-pass pruned `find -H`; `-type f` skips symlinks and FIFOs; single `stat -f "%f %z"` checks APFS `SF_DATALESS` `0x40000000` and `>20 MiB` explicitly instead of silently dropping files; write one non-empty package name per line to `"$tmp/pkgs.txt"` inside a `trap 'rm -rf "$tmp"' EXIT` `mktemp -d` — skip `grep` if empty, never include blank lines, and include PEP 503 `-`/`_`/`.` variants for Python packages — so `grep -l -i -F -f` avoids shell quoting bugs and separates no-match `rc=1` from read errors `rc>=2`):
+    Propagate non-zero exit status or `NON_REGULAR_PLIST`/`UNREADABLE_PLIST` stderr (when relevant to an active advisory) to incomplete coverage. For targeted app advisories not found at `-maxdepth 2` in those 4 roots, run a targeted deeper check (or note the checked roots in the footer).
+  - **Project manifests** (`set -o pipefail` preserves `find`/`stat`/`grep` errors; single-pass pruned `find -H` with `-type f` skips symlinks and FIFOs; single `stat -f "%f %z"` checks APFS `SF_DATALESS` `0x40000000` and `>20 MiB` explicitly and returns non-zero after finishing its batch if any manifest was skipped/unreadable; write one non-empty package name per line to `"$tmp/pkgs.txt"` inside a `trap 'rm -rf "$tmp"' EXIT` `mktemp -d` — skip `grep` if empty, never include blank lines, and include PEP 503 `-`/`_`/`.` variants for Python packages — so `grep -l --null -i -F -f` preserves NUL-delimited paths, avoids shell quoting bugs, and separates no-match `rc=1` from read errors `rc>=2`):
     ```bash
+    set -o pipefail
     /usr/bin/find -H "$HOME" -xdev -maxdepth 4 \
       \( ! -path "$HOME" -type d \( -name '.*' -o -name Library -o -name Movies -o -name Music -o -name Pictures -o -name Public \
          -o -name node_modules -o -name venv -o -name dist -o -name build -o -name target \
@@ -107,16 +113,18 @@ Follow these 4 rules without exception:
          -o -name bun.lock -o -name pyproject.toml -o -name requirements.txt -o -name uv.lock \
          -o -name poetry.lock -o -name Cargo.lock -o -name Gemfile.lock -o -name go.mod -o -name composer.lock \) -print0 \
     | /usr/bin/xargs -0 /bin/sh -c '
+        err=0
         for p; do
-          s=$(/usr/bin/stat -f "%f %z" "$p" 2>/dev/null) || { printf "SKIP_UNREADABLE: %s\n" "$p" >&2; continue; }
+          s=$(/usr/bin/stat -f "%f %z" "$p" 2>/dev/null) || { printf "SKIP_UNREADABLE: %s\n" "$p" >&2; err=1; continue; }
           f=${s%% *}; sz=${s#* }
-          if [ $(( f & 0x40000000 )) -ne 0 ]; then printf "SKIP_DATALESS: %s\n" "$p" >&2; continue; fi
-          if [ "$sz" -gt 20971520 ]; then printf "SKIP_OVERSIZED: %s\n" "$p" >&2; continue; fi
+          if [ $(( f & 0x40000000 )) -ne 0 ]; then printf "SKIP_DATALESS: %s\n" "$p" >&2; err=1; continue; fi
+          if [ "$sz" -gt 20971520 ]; then printf "SKIP_OVERSIZED: %s\n" "$p" >&2; err=1; continue; fi
           printf "%s\0" "$p"
         done
-      ' _ | /usr/bin/xargs -0 /bin/sh -c 'pat="$1"; shift; /usr/bin/grep -l -i -F -f "$pat" -- "$@"; r=$?; [ "$r" -le 1 ] || exit "$r"' _ "$tmp/pkgs.txt"
+        exit "$err"
+      ' _ | /usr/bin/xargs -0 /bin/sh -c 'pat="$1"; shift; /usr/bin/grep -l --null -i -F -f "$pat" -- "$@"; r=$?; [ "$r" -le 1 ] || exit "$r"' _ "$tmp/pkgs.txt"
     ```
-    Check stderr and pipeline stage exit codes (use `set -o pipefail` or per-stage capture so `find`/`stat`/`grep` read errors are never ignored). Note scope limits (`-maxdepth 4`, `-xdev`, skipped dataless/oversized/unreadable files) in the footer. Optional `fd --no-ignore-vcs` may be used if installed (never default `fd`).
+    Consume the NUL-delimited candidate paths cleanly (e.g., `while IFS= read -r -d '' p`) and inspect stderr plus pipeline exit status so incomplete discovery is never confused with zero matches. Note scope limits (`-maxdepth 4`, `-xdev`, skipped dataless/oversized/unreadable files) in the footer. Optional `fd --no-ignore-vcs` may be used if installed (never default `fd`).
   - **Targeted CLIs & `.pkg` receipts** (only for software named in active advisories):
     - Expand lookup `PATH` read-only (`PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"`) and run `type -a <tool>` without sourcing shell rc files.
     - Prefer static metadata first (`Info.plist`, lockfiles, `/usr/sbin/pkgutil --pkgs` / `--pkg-info <id>`, Homebrew Cellar/Caskroom versions).
