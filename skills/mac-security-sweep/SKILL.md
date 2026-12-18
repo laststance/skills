@@ -27,9 +27,9 @@ Follow these 4 rules without exception:
   SINCE=$(/bin/date -u -v-7d +%Y-%m-%d)
   ```
 - **Optional argument** narrows or overrides the sweep:
-  - **Advisory ID** (`CVE-YYYY-NNNNN` or `GHSA-xxxx-xxxx-xxxx`, validated against `^(CVE-[0-9]{4}-[0-9]+|GHSA-[a-z0-9-]+)$`): inspect only that advisory.
+  - **Advisory ID** (`CVE-YYYY-NNNNN` or `GHSA-xxxx-xxxx-xxxx`; normalize `CVE-` uppercase and validate against `^(CVE-[0-9]{4}-[0-9]+|GHSA-[a-z0-9-]+)$`): inspect only that advisory.
   - **Software or package name** (e.g., `Next.js`, `ImageMagick`, `PHP`): inspect recent advisories for that software.
-  - **Custom day window** (e.g., `14d`, `3d`, validated positive integer `<N>`): replace `7` in `-v-7d` with `<N>`.
+  - **Custom day window** (e.g., `14d`, `3d`, validated integer `1`–`365`): replace `7` in `-v-7d` with `<N>`.
 
 ## Step 2: Gather Public CVEs & Advisories
 
@@ -88,7 +88,7 @@ Follow these 4 rules without exception:
     | /usr/bin/xargs -0 /bin/sh -c '
         for p; do
           f=$(/usr/bin/stat -f "%f" "$p" 2>/dev/null) || { printf "SKIP_UNREADABLE: %s\n" "$p" >&2; continue; }
-          [ $(( f & 0x40000000 )) -eq 0 ] && printf "%s\0" "$p" || printf "SKIP_DATALESS: %s\n" "$p" >&2
+          if [ $(( f & 0x40000000 )) -eq 0 ]; then printf "%s\0" "$p"; else printf "SKIP_DATALESS: %s\n" "$p" >&2; fi
         done
       ' _ | /usr/bin/xargs -0 /usr/bin/grep -l -F -e '<pkg1>' -e '<pkg2>' --
     ```
