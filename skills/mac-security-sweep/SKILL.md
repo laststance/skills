@@ -78,7 +78,9 @@ Follow these 4 rules without exception:
       [ -d "$d" ] && /usr/bin/find "$d" -maxdepth 2 -name '*.app' -prune -print0
     done | /usr/bin/xargs -0 -P 8 -n 1 /bin/sh -c '
       p="$1/Contents/Info.plist"
+      if [ -L "$p" ]; then printf "NON_REGULAR_PLIST\t%s\n" "$1" >&2; exit 0; fi
       if [ ! -e "$p" ]; then printf "MISSING_PLIST\t%s\n" "$1" >&2; exit 0; fi
+      if [ ! -f "$p" ]; then printf "NON_REGULAR_PLIST\t%s\n" "$1" >&2; exit 0; fi
       if [ ! -r "$p" ]; then printf "UNREADABLE_PLIST\t%s\n" "$1" >&2; exit 0; fi
       v=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$p" 2>/dev/null)
       [ -n "$v" ] || v=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$p" 2>/dev/null)
@@ -112,7 +114,7 @@ Follow these 4 rules without exception:
     - Expand lookup `PATH` read-only (`PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"`) and run `type -a <tool>` without sourcing shell rc files.
     - Prefer static metadata first (`Info.plist`, lockfiles, `/usr/sbin/pkgutil --pkgs` / `--pkg-info <id>`, Homebrew Cellar/Caskroom versions).
     - **Never execute** binaries inside project directories, `~/Downloads`, or `/tmp`, and **never invoke** auto-downloading shims/proxies (such as Corepack `pnpm`/`yarn`, `npx`, `uvx`, or `mise`/`asdf`/`volta` shims). Run `<tool> --version` only on resolved, side-effect-free real binaries outside project dirs when no static metadata exists and an active advisory targets that tool (skip `/usr/bin/python3` unless `/usr/bin/xcode-select -p >/dev/null 2>&1` succeeds); otherwise mark `❓ Unverified`.
-  - **Targeted editor/browser extensions**: Inspect Chrome, Firefox, VS Code, or Cursor extension directories **only** when an advisory in the window explicitly targets an extension.
+  - **Targeted editor/browser extensions**: Inspect Chrome, Firefox, VS Code, or Cursor extension directories **only** when an advisory in scope (the active window or an explicit argument) explicitly targets an extension.
 - **Verify exact versions without exposing secrets**: `grep -l -i -F` is strictly a candidate pre-filter. Extract only the package name and pinned/installed version locally (never print raw `requirements.txt` or manifest index URLs that may hold credentials). Distinguish lockfile pins from installed copies: when `node_modules/<pkg>/package.json` or installed runtime metadata exists alongside a matched lockfile, verify the installed version too (or state explicitly that the verdict reflects the lockfile pin). Compare against the primary advisory's affected range and fixed version (respecting non-semver or vendor build schemes). For malware advisories, confirm actual installed presence/provenance rather than assuming compromise from a name match. If a directory or dataless/protected file cannot be read and is required to verify an active advisory, mark it `❓ Unverified` and include one read-only command the user can run manually.
 
 ## Step 4: Report in Chat (User's Language)
@@ -126,5 +128,5 @@ Follow these 4 rules without exception:
        - For **malware or unpatched advisories (no fixed version)**: `No fixed version (malware / unpatched)` + official removal/mitigation steps from the primary advisory (never invent an update command).
      - **Incomplete coverage** (no confirmed vulnerable items, but an advisory source failed, timed out, was rate-limited/truncated, a targeted advisory ID was not found, OR a required local check is `❓ Unverified`): `⚠️` partial verdict stating what could not be verified — never print a bare `✅` when verification is incomplete.
      - **No threats detected** (all queried sources and relevant local checks succeeded cleanly): `✅` summary stating clearly that no threats were detected (e.g., `✅ No threats detected — checked software is either not installed or already patched` / Japanese: `✅ 脅威は検出されませんでした（対象ソフトは未導入または修正版適用済み）`).
-  2. **Checked advisories summary**: compact table or list of checked advisories in the window with plain status markers: `✅ Not installed`, `✅ Patched`, `⚠️ Update needed`, `⚠️ Action required (malware/no fix)`, or `❓ Unverified` (only when a required local check or advisory lookup could not complete, paired with one read-only manual check command).
+  2. **Checked advisories summary**: compact table or list of checked advisories in scope with plain status markers: `✅ Not installed`, `✅ Patched`, `⚠️ Update needed`, `⚠️ Action required (malware/no fix)`, or `❓ Unverified` (only when a required local check or advisory lookup could not complete, paired with one read-only manual check command).
   3. **Footer (1 line)**: checked UTC date window (`SINCE` to `TODAY`), local scan scope note (e.g., `$HOME` depth 4, standard app roots), and any unavailable, rate-limited, or truncated advisory sources.
