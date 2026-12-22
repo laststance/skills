@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-31-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-32-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -22,6 +22,7 @@ Install a specific skill:
 npx skills add laststance/skills --skill analyze-app
 npx skills add laststance/skills --skill chrome-clean-install
 npx skills add laststance/skills --skill claude-skill-name-only
+npx skills add laststance/skills --skill clean-gstack
 npx skills add laststance/skills --skill clean-my-mac
 npx skills add laststance/skills --skill code-step-tour
 npx skills add laststance/skills --skill code-trace
@@ -59,6 +60,7 @@ npx skills add laststance/skills --skill visual-lint
 | [analyze-app](skills/analyze-app/) | Analyze macOS `.app` bundles to identify technology stacks (Electron, Flutter, Qt, SwiftUI, native AppKit, Catalyst) by inspecting frameworks, binaries, resources, signing, and plist metadata in a delegated subagent. | macOS **(required)** |
 | [chrome-clean-install](skills/chrome-clean-install/) | Refresh Chromium-based browsers by backing up profile/cache data, guiding a clean reinstall, and restoring bookmarks only. Handles Chrome, Chrome Canary, Edge, Brave, Arc, Dia, and custom Chromium browser paths. | [Node.js](https://nodejs.org/) **(required)** |
 | [claude-skill-name-only](skills/claude-skill-name-only/) | Set every user skill in `~/.claude/skills` and every command in `~/.claude/commands` to `"name-only"` in the `skillOverrides` of `~/.claude/settings.json`, and drop stale `name-only` entries whose skill no longer exists. | Python 3 **(required)** |
+| [clean-gstack](skills/clean-gstack/) | Free disk space in gstack's local data (`~/.gstack`, `~/.gstack-dev`, leftover worktrees of the gstack checkout) and remove the documents of deleted projects from the artifacts repository on GitHub and from gbrain. Scans first, follows renamed repositories, moves files to the Trash, and keeps running work, saved logins, and gstack's memory files. | macOS **(required)**, Python 3 **(required)**, [gstack](https://github.com/garrytan/gstack) **(required)**, [GitHub CLI](https://cli.github.com/) (recommended) |
 | [clean-my-mac](skills/clean-my-mac/) | Reverse-engineered CleanMyMac/Mole-style macOS cleanup with scan-first JSON reports, recoverable Trash moves, AI clutter scanning, large-file/duplicate/similar-image inventory, Flush DNS Cache, and bounded purgeable-space maintenance. Manual-review rows are never auto-deleted. | macOS **(required)**, [Node.js](https://nodejs.org/) **(required)** |
 | [code-step-tour](skills/code-step-tour/) | Step-through sequence of a real code path: file tree on the left, one arrow per click, and the functions or callbacks on that step. For React, also shows the hook caller, the component hierarchy, and the Props or Context path. | [Node.js](https://nodejs.org/) **(required)** |
 | [code-trace](skills/code-trace/) | Interactive code execution path tracer. Explains how code flows from entry point to output with step-by-step navigation. | — |
@@ -96,6 +98,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /analyze-app Figma                    # Identify a Mac app's technology stack
 /chrome-clean-install Chrome Canary # Clean-refresh a Chromium browser profile/cache
 /claude-skill-name-only             # Sync user skills/commands to "name-only" in skillOverrides
+/clean-gstack all                   # Move data of deleted projects and finished work to the Trash
 /clean-my-mac scan ~/Downloads      # Scan junk, AI clutter, duplicates, and large files safely
 /code-step-tour checkout submit     # Step through a call path, including React props and context
 /code-trace                         # Trace code execution paths
