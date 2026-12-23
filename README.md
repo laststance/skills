@@ -37,11 +37,11 @@ npx skills add laststance/skills --skill generating-codebase-wiki
 npx skills add laststance/skills --skill learn-html
 npx skills add laststance/skills --skill locate-ui-from-code
 npx skills add laststance/skills --skill mac-security-sweep
+npx skills add laststance/skills --skill multi-provider-search
 npx skills add laststance/skills --skill pr-tour
 npx skills add laststance/skills --skill product-inspiration
 npx skills add laststance/skills --skill prop-drill
 npx skills add laststance/skills --skill qa-video-evidence
-npx skills add laststance/skills --skill search
 npx skills add laststance/skills --skill setup-claude-md-with-agents-md-symlink
 npx skills add laststance/skills --skill skill-retro
 npx skills add laststance/skills --skill source-grounded-research
@@ -74,11 +74,11 @@ npx skills add laststance/skills --skill visual-lint
 | [learn-html](skills/learn-html/) | Answers a general "how does X work?" question as one self-contained interactive HTML explainer (background → intuition → mechanics → quiz). Every factual claim must be sourced — docs lookup, a live measurement, or a repo grep — and anything unverified is flagged inline rather than smoothed into confident prose. Output language follows the question's language. | [Context7 MCP](https://github.com/upstash/context7) (recommended) |
 | [locate-ui-from-code](skills/locate-ui-from-code/) | Code → screen: locate UI with on-screen highlight overlay (ring + file badge), reach logic branches (`debugger`, `if`, `useEffect`, handlers) by executing the user operations that trigger them, and capture DOM dump + highlighted screenshots. Agent runs the reach recipe itself and leaves the browser open for DevTools. Tool-agnostic — `cursor-ide-browser` MCP (Cursor), `playwright-cli` (Codex/Claude Code), chrome-devtools MCP when available. | `playwright-cli` (Codex/Claude Code), cursor-ide-browser MCP (Cursor), chrome-devtools MCP (recommended) |
 | [mac-security-sweep](skills/mac-security-sweep/) | Checks public CVEs and security advisories from the last 7 days (or a specified CVE/software) against this Mac, read-only. Proposes exact update commands for vulnerable installed versions or confirms no threats were detected. | macOS **(required)** |
+| [multi-provider-search](skills/multi-provider-search/) | Searches with five providers at once (built-in web search, Tavily, Firecrawl, Context7, Exa), one subagent per provider, then merges the findings into one cited answer that shows which provider found what. A missing provider is reported, never replaced by another. | [Tavily CLI](https://github.com/tavily-ai/cli) or MCP (recommended), [Firecrawl CLI](https://github.com/firecrawl/cli) or MCP (recommended), [Context7](https://github.com/upstash/context7) (recommended), [Exa MCP](https://github.com/exa-labs/exa-mcp-server) (recommended) |
 | [pr-tour](skills/pr-tour/) | Live onboarding tour of newly implemented code. Runs the target app in a debug session — the vscode-debug-mcp bridge and playwright-cli attach to the same Chrome — pauses at curated breakpoints inside the new code while driving the real UI, narrates each stop in chat mapping UI moments to exact file:line, and writes a replayable tour artifact (before/after screenshots + deep-trace-extension replay table). | `playwright-cli` **(required)**, [Debug MCP Bridge](https://github.com/laststance/vscode-debug-mcp) **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [product-inspiration](skills/product-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [prop-drill](skills/prop-drill/) | Trace React prop-drilling paths from origin definition to leaf consumers. Shows the original prop definition as a clickable code block, the full drilling route as a table, and a Mermaid flowchart. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
 | [qa-video-evidence](skills/qa-video-evidence/) | Records a QA evidence video of a web app. The real browser session plays beside a HUD that names the step, its checks, the operation in progress, each API call with its real duration, and console errors and warnings. Idle time is fast-forwarded under a badge that says why. Writes one 1920×1080 mp4 plus `summary.json`, and ships a `CLAUDE.md` snippet that makes gstack `/qa` and `/qa-only` leave one. | `playwright-cli` **(required)**, `ffmpeg` with `libx264` **(required)**, [Node.js](https://nodejs.org/) 20+ **(required)** |
-| [search](skills/search/) | Iterative multi-tool research. Picks the best-fit tool (WebSearch, WebFetch, Exa, Perplexity, Tavily, Context7, DeepWiki) for the question type, then switches tool families across up to 3 passes until a citation-backed answer is reached. | [Exa MCP](https://github.com/exa-labs/exa-mcp-server) (recommended), [Perplexity MCP](https://github.com/ppl-ai/modelcontextprotocol) (recommended), [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
 | [setup-claude-md-with-agents-md-symlink](skills/setup-claude-md-with-agents-md-symlink/) | Convert AGENTS.md files under given directories into symlinks of CLAUDE.md as the single source of truth. Merges differing pairs only after verifying facts against project state, and respects conversion-forbidding project rules, upstream/vendored trees, and local-only gitignore policies. | [fd](https://github.com/sharkdp/fd) (recommended) |
 | [skill-retro](skills/skill-retro/) | Reviews the last skill run, explains what caused any problems, and applies supported fixes to the skill's source. Use `--review-only` to see suggestions without editing. | — |
 | [source-grounded-research](skills/source-grounded-research/) | Produces source-grounded research briefs with citations, contradiction handling, and query logs. Research-only — no implementation or speculative answers without sources. | [Context7](https://github.com/upstash/context7) (recommended), web search / MCP (recommended) |
@@ -112,11 +112,11 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /locate-ui-from-code FolderHeader     # Locate render target with screenshot + DOM dump
 /locate-ui-from-code src/Foo.tsx:139  # Locate UI + reach debugger/effect/handler at pinned line
 /mac-security-sweep                 # Check last 7 days of CVEs against this Mac (read-only)
+/multi-provider-search what changed in React 19  # One subagent per search provider, one merged answer
 /pr-tour                             # Live debug-session tour of newly written code
 /product-inspiration                # Get UI/feature inspiration
 /prop-drill orderData OrderTable    # Trace prop-drilling path
 /qa-video-evidence 42 --url http://localhost:3000  # Record a QA evidence video for PR #42
-/search what changed in React 19    # Iterative multi-tool research (Web + MCPs) until satisfied
 /skill-retro                         # Review the last skill run and apply supported fixes
 /skill-retro --review-only           # Show findings and proposed edits
 /source-grounded-research React 19  # Cited research brief (no code changes)
