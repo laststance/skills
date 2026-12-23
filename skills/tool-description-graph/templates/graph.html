@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tool descriptions sent to Anthropic</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --text: #191919; --text-2: #666666;
+    --line: #e7e7e7; --axis: #c2c2c2; --description: #257de0; --parameters: #f47230;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --text: #efefef; --text-2: #9c9c9c;
+      --line: #303030; --axis: #474747; --description: #338ced; --parameters: #e76624;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 20px 64px; background: var(--page); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; display: grid; gap: 20px; }
+  h1 { margin: 0; font-size: 24px; line-height: 1.25; }
+  h2 { margin: 0 0 4px; font-size: 16px; }
+  p { margin: 0; }
+  .muted { color: var(--text-2); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .tile b { display: block; font-size: 28px; font-weight: 600; line-height: 1.25; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 12px; color: var(--text-2); }
+  .legend i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
+  .row { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr) 64px; gap: 14px; align-items: center;
+    min-height: 28px; padding: 0 6px; border-radius: 6px; }
+  .row:hover, .row:focus-visible { background: var(--page); }
+  .row:hover .bar, .row:focus-visible .bar { filter: brightness(1.12); }
+  .name { overflow-wrap: anywhere; }
+  .plot { border-left: 1px solid var(--axis); padding: 5px 0; }
+  .bar { display: flex; gap: 2px; height: 14px; }
+  .bar span { min-width: 1px; }
+  .bar span:last-child { border-radius: 0 4px 4px 0; }
+  .value { text-align: right; font-variant-numeric: tabular-nums; }
+  summary { cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  .fold > summary { font-weight: 600; font-size: 16px; }
+  .fold > summary::before, .schema > summary::before { content: "▸ "; color: var(--text-2); }
+  .fold[open] > summary::before, .schema[open] > summary::before { content: "▾ "; }
+  .detail { margin: 6px 6px 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .schema { margin-top: 12px; }
+  pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+  .scroll { overflow-x: auto; margin-top: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+  th { color: var(--text-2); font-weight: 500; }
+  th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
+  .names { margin-top: 12px; display: grid; gap: 10px; }
+  #tip { position: fixed; z-index: 1; display: none; max-width: 320px; padding: 8px 12px; pointer-events: none;
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); }
+  #tip div { display: flex; align-items: center; gap: 8px; }
+  #tip i { width: 12px; height: 3px; border-radius: 2px; }
+  @media (max-width: 640px) {
+    .row { grid-template-columns: minmax(0, 1fr) 64px; padding: 6px; }
+    .row .plot { grid-column: 1 / -1; grid-row: 2; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Tool descriptions sent to Anthropic</h1>
+    <p class="muted" id="about"></p>
+  </header>
+  <section class="tiles" id="tiles"></section>
+  <section class="card">
+    <h2>By source</h2>
+    <p class="muted">Estimated tokens of all tools from Claude Code itself (built-in) and from each MCP server</p>
+    <div class="legend"></div>
+    <div id="sources"></div>
+  </section>
+  <section class="card">
+    <h2>By tool</h2>
+    <p class="muted">Estimated tokens per tool. Click a tool to read what Claude Code sends.</p>
+    <div class="legend"></div>
+    <div id="tools"></div>
+  </section>
+  <details class="card fold" id="deferred">
+    <summary></summary>
+    <p class="muted">Tool search holds back the full descriptions of these tools until Claude asks for them.</p>
+    <div class="names"></div>
+  </details>
+  <details class="card fold">
+    <summary>Table view</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>Tool</th><th>Source</th><th>Description (bytes)</th><th>Name and input_schema (bytes)</th><th>Total (bytes)</th><th>Tokens (estimate)</th></tr></thead>
+      <tbody id="table"></tbody>
+    </table></div>
+  </details>
+  <p class="muted" id="method"></p>
+</main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+  const data = JSON.parse(document.getElementById("data").textContent);
+  const byId = (id) => document.getElementById(id);
+  const number = (value) => Math.round(value).toLocaleString("en-US");
+  const tokens = (bytes) => bytes / data.bytesPerToken;
+  const PARTS = [
+    { key: "descriptionBytes", label: "Description", color: "var(--description)" },
+    { key: "parametersBytes", label: "Name and input_schema", color: "var(--parameters)" },
+  ];
+
+  /** Create an element. Text goes in as text, never as HTML: tool descriptions are untrusted. */
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  const tip = byId("tip");
+  /** Show the two parts of a bar next to the pointer or, on keyboard focus, below the row. */
+  function showTip(item, x, y) {
+    tip.replaceChildren(element("strong", "", `${number(tokens(item.bytes))} tokens`), element("div", "muted", item.name));
+    for (const part of PARTS) {
+      const line = element("div");
+      const key = element("i");
+      key.style.background = part.color;
+      line.append(key, element("strong", "", number(tokens(item[part.key]))), element("span", "muted", part.label));
+      tip.append(line);
+    }
+    tip.style.display = "block";
+    tip.style.left = `${Math.min(x + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(y + 14, innerHeight - tip.offsetHeight - 8)}px`;
+  }
+  const hideTip = () => { tip.style.display = "none"; };
+
+  /** Build one bar row. Both charts use it, so a color means the same in each. */
+  function row(tag, item, largest) {
+    const node = element(tag, "row");
+    if (tag === "div") node.tabIndex = 0;
+    const plot = element("div", "plot");
+    const bar = element("div", "bar");
+    bar.style.width = `${(item.bytes / largest) * 100}%`;
+    for (const part of PARTS) {
+      const segment = element("span");
+      segment.style.background = part.color;
+      segment.style.flex = `${item[part.key]} 0 0`;
+      bar.append(segment);
+    }
+    plot.append(bar);
+    node.append(element("span", "name", item.name), plot, element("span", "value", number(tokens(item.bytes))));
+    node.addEventListener("pointermove", (event) => showTip(item, event.clientX, event.clientY));
+    node.addEventListener("pointerleave", hideTip);
+    node.addEventListener("focus", () => {
+      // A click also focuses the row; the pointer already placed the tooltip then.
+      if (!node.matches(":focus-visible")) return;
+      const box = node.getBoundingClientRect();
+      showTip(item, box.left + box.width / 2, box.bottom - 10);
+    });
+    node.addEventListener("blur", hideTip);
+    return node;
+  }
+
+  const sources = new Map();
+  for (const tool of data.tools) {
+    const total = sources.get(tool.source) ?? { name: tool.source, bytes: 0, descriptionBytes: 0, parametersBytes: 0 };
+    for (const key of ["bytes", "descriptionBytes", "parametersBytes"]) total[key] += tool[key];
+    sources.set(tool.source, total);
+  }
+  const ranked = [...sources.values()].sort((a, b) => b.bytes - a.bytes);
+  const toolBytes = ranked.reduce((sum, source) => sum + source.bytes, 0);
+
+  byId("about").textContent = `${data.model} · first request of a new session · ${data.capturedAt.replace("T", " ")}`;
+  const request = data.inputTokens ? `${number(data.inputTokens)} input tokens` : `${number(data.requestBytes)} bytes`;
+  for (const [value, label] of [
+    [`≈ ${number(tokens(toolBytes))}`, "tokens of tool definitions"],
+    [`${Math.round((toolBytes / data.requestBytes) * 100)}%`, `of the request (${request})`],
+    [number(data.tools.length), "tools sent in full"],
+    [number(data.deferred.length), "tools sent by name only"],
+  ]) {
+    const tile = element("div", "card tile");
+    tile.append(element("b", "", value), element("span", "muted", label));
+    byId("tiles").append(tile);
+  }
+
+  for (const legend of document.querySelectorAll(".legend")) {
+    for (const part of PARTS) {
+      const entry = element("span");
+      const swatch = element("i");
+      swatch.style.background = part.color;
+      entry.append(swatch, part.label);
+      legend.append(entry);
+    }
+  }
+
+  for (const source of ranked) byId("sources").append(row("div", source, ranked[0].bytes));
+
+  for (const tool of data.tools) {
+    const fold = element("details");
+    const detail = element("div", "detail");
+    const schema = element("details", "schema");
+    schema.append(element("summary", "muted", "input_schema"), element("pre", "", JSON.stringify(tool.input_schema, null, 2)));
+    detail.append(element("div", "text", tool.description || "(no description)"), schema);
+    fold.append(row("summary", tool, data.tools[0].bytes), detail);
+    byId("tools").append(fold);
+
+    const line = element("tr");
+    for (const cell of [tool.name, tool.source, number(tool.descriptionBytes), number(tool.parametersBytes), number(tool.bytes), number(tool.tokens)]) {
+      line.append(element("td", "", cell));
+    }
+    byId("table").append(line);
+  }
+
+  const deferred = new Map();
+  for (const name of data.deferred) {
+    const source = /^mcp__(.+?)__/.exec(name)?.[1] ?? "built-in";
+    deferred.set(source, [...(deferred.get(source) ?? []), name]);
+  }
+  byId("deferred").querySelector("summary").textContent = `Sent by name only (${number(data.deferred.length)})`;
+  for (const [source, names] of [...deferred].sort((a, b) => b[1].length - a[1].length)) {
+    const group = element("div");
+    group.append(element("strong", "", `${source} (${names.length})`), element("div", "muted", names.join(", ")));
+    byId("deferred").querySelector(".names").append(group);
+  }
+  // Without tool search every tool is sent in full and there is nothing to list.
+  byId("deferred").hidden = data.deferred.length === 0;
+
+  byId("method").textContent = data.inputTokens
+    ? `Tokens per tool are estimates: bytes ÷ ${data.bytesPerToken.toFixed(2)}, the bytes per billed input token of this request.`
+    : `Tokens per tool are estimates: bytes ÷ ${data.bytesPerToken.toFixed(2)}. The reply carried no usage to measure the real ratio.`;
+</script>
+</body>
+</html>
