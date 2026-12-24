@@ -35,8 +35,10 @@ A tour turns "the diff the agent wrote" into a guided, runtime-verified walkthro
 ## Non-negotiable ground rules
 
 - **One breakpoint active at a time.** Set → trigger → hit → narrate → remove → next. Never carpet-bomb all trace lines (React re-renders would stop the world).
+- **Stops in one `await` chain are walked without a new trigger.** When the next stop runs from the same UI action, swap the breakpoint while still paused, then continue. If you continue first, the rest of the chain finishes before the next breakpoint exists.
+- **Set a breakpoint only when the debugger is attached to the screen you are on.** Compare `sessionName` in `GET /state` with the page. After a client-side navigation it can still name the previous page, and breakpoints on the new page do not hit.
 - **Client-side code only (MVP).** Pages Router components, hooks, handlers. Server-side (API routes/SSR/RSC) is out of scope until the bridge supports multiple debug sessions.
-- **Screenshots are taken BEFORE the trigger and AFTER continue — never while paused.** A paused renderer freezes rAF; both playwright screenshot and raw CDP `Page.captureScreenshot` hang (verified 2026-07-15).
+- **Screenshots are taken BEFORE the trigger and AFTER continue — never while paused.** A paused renderer freezes rAF; both playwright screenshot and raw CDP `Page.captureScreenshot` hang (verified 2026-07-15). An `await` chain therefore gets two screenshots in total: before the action, and after the whole chain has run.
 - **The trigger command must be fired in the background.** A click that lands on a pausing line freezes the page mid-actionability-check, so the CLI call itself times out — that is EXPECTED and harmless; the input was already dispatched. Detect the hit by polling the bridge, not by waiting for the click to return.
 - **Narrate in the conversation language** (e.g. Japanese if the session is in Japanese). Write the artifact in the same language.
 - Interactive pacing is the default: at each stop ask "次へ / 深掘り / 終了". `--auto` walks all stops without asking (short pause per stop, artifact still produced).
@@ -50,7 +52,7 @@ A tour turns "the diff the agent wrote" into a guided, runtime-verified walkthro
 | Bridge extension alive | `curl -s http://127.0.0.1:7779/health` → `{"status":"ok"}` | Install **Debug MCP Bridge** (`laststance.vscode-debug-mcp-bridge`, [VS Code Marketplace / Open VSX](https://github.com/laststance/vscode-debug-mcp)) in the IDE **window that has the target project open**, or run command "Debug MCP Bridge: Start Server" there. The bridge binds 7779 per IDE window — the owning window is where paused files will open. |
 | playwright-cli | `playwright-cli --version` | `npm install -g @playwright/cli@latest` |
 | Chrome binary | `ls "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` | Any Chromium with `--remote-debugging-port` works; adjust path |
-| Target app boots | project dev command | First stop only the listener: `lsof -nP -iTCP:<port> -sTCP:LISTEN -t \| xargs kill` |
+| Target app boots | project dev command | Port taken: see what owns it with `lsof -nP -iTCP:<port> -sTCP:LISTEN`, then stop it the way the project's dev server docs say. Do not kill whatever holds the port: it can be Docker, and killing it stops every container |
 
 Start the bridge BEFORE launching the debug session — the bridge's DAP tracker only sees sessions created after it is running (known limitation #1 in vscode-debug-mcp TODO.md).
 
@@ -63,10 +65,10 @@ Use the `vscode-debugger` MCP server when configured; otherwise call HTTP direct
 | Set breakpoint | `POST /breakpoint {"file":"<abs path>","line":N}` (opt: `condition`, `hitCondition`, `logMessage`) |
 | Remove breakpoint | `DELETE /breakpoint {"file":"<abs path>","line":N}` |
 | Attach debugger | `POST /debug/launch {"config":{...}}` (inline config, launch.json not needed) |
-| Poll for hit | `GET /state` → `{"state":"stopped","threadId":1,...}` |
+| Poll for hit | `GET /state` → `{"state":"stopped","threadId":1,...}`; `sessionName` is the URL or title of the attached page |
 | Call stack | `GET /debug/callstack` |
-| Variables | `POST /debug/variables {}` (top frame scope) |
-| Evaluate | `POST /debug/evaluate {"expression":"..."}` |
+| Evaluate | `POST /debug/evaluate {"expression":"JSON.stringify({ mode, fileName })"}` — the default way to read values |
+| Variables | `POST /debug/variables {}` (top frame scope) — only to list names (Step 4-e). The answer holds compiled function bodies and can pass 150 KB |
 | Resume | `POST /debug/continue` |
 | Step | `POST /debug/stepInto` / `stepOver` / `stepOut` |
 | Detach | `POST /debug/stop` |
@@ -92,6 +94,8 @@ Run the /deep-trace methodology (Serena `find_symbol` / `find_referencing_symbol
 
 For each stop write down: file:line (absolute path), the screen URL where it fires, the UI action that triggers it, and a one-sentence narration draft. Order stops as a story: open screen → see new UI → interact → data flows → result renders.
 
+Mark stops that run from the same UI action through one `await` chain (one click → `initA` → `initB` → `loadC`). Step 4 walks them as one group.
+
 `'use client'` sanity check: a stop must be code that executes in the browser. In Pages Router everything qualifies; in App Router skip Server Component lines (they will never hit a chrome-attach breakpoint).
 
 ### Step 3: Boot the environment
@@ -107,8 +111,9 @@ For each stop write down: file:line (absolute path), the screen URL where it fir
 # Also snapshot the working tree state to detect stray edits later:
 git -C <project root> status --porcelain > /tmp/pr-tour-git-baseline.txt
 
-# 1. Dev server (background)
-lsof -nP -iTCP:<port> -sTCP:LISTEN -t | xargs kill; <dev command>   # wait for "Ready"
+# 1. Dev server (background). Already running → use it. Port taken by something
+#    else → stop that the way the project's dev server docs say (see Prerequisites).
+<dev command>   # wait for "Ready"
 
 # 2. External Chrome with CDP + anti-throttle flags (background).
 #    Throttle flags are mandatory: an occluded window stalls rAF and playwright
@@ -134,7 +139,11 @@ lsof -nP -iTCP:<port> -sTCP:LISTEN -t | xargs kill; <dev command>   # wait for "
 playwright-cli -s=tour attach --cdp=http://127.0.0.1:9222
 playwright-cli -s=tour goto <browser origin>/
 
-# 4. js-debug attaches to the SAME Chrome via the bridge (inline config).
+# 4. Log in if the app asks for it, then open the screen of the first stop.
+#    The bridge attaches to the page that is open at launch. Launched on the
+#    identity provider's login page, it stays there.
+
+# 5. js-debug attaches to the SAME Chrome via the bridge (inline config).
 #    urlFilter must match <browser origin> from step 3 — NOT the dev server
 #    port when the two differ — or breakpoints will never bind.
 curl -s -X POST http://127.0.0.1:7779/debug/launch -H "Content-Type: application/json" -d '{
@@ -144,16 +153,20 @@ curl -s -X POST http://127.0.0.1:7779/debug/launch -H "Content-Type: application
     "urlFilter": "<browser origin>/*", "timeout": 15000
   }
 }'
-# GET /state must answer {"state":"running",...} before proceeding
+# GET /state must answer {"state":"running",...} with a sessionName that is the
+# open screen before proceeding
 ```
 
-If login is required, do it with playwright-cli now (respect the project's own login rules/accounts).
+The Chrome profile is empty, so log in with the account the project's docs name. If a tool's own account file (such as `.agent_browser`) names a different one, use the project's: another account can get 401 from the API and land back on the login page.
 
 ### Step 4: Tour loop (per stop)
 
 ```bash
 # a. Navigate to the stop's screen via regular UI clicks; screenshot the "before" state
 playwright-cli -s=tour screenshot --filename=tours/<feature>/stopN_before.png
+#    Then check that the debugger followed. sessionName is another page →
+#    POST /debug/stop, repeat the launch from Step 3 on this screen, check again.
+curl -s http://127.0.0.1:7779/state
 
 # b. Arm exactly this stop's breakpoint.
 #    Mount/first-render stops: the navigation/click that mounts the component
@@ -162,16 +175,21 @@ playwright-cli -s=tour screenshot --filename=tours/<feature>/stopN_before.png
 curl -s -X POST http://127.0.0.1:7779/breakpoint -d '{"file":"<abs file>","line":N}'
 
 # c. Fire the trigger IN THE BACKGROUND (the CLI call will time out when the BP
-#    hits mid-click — expected; the event was already dispatched)
-(playwright-cli -s=tour click <ref> &)
+#    hits mid-click — expected; the event was already dispatched).
+#    <target>: "getByTestId('save')" or "getByRole('button', { name: 'Save' })"
+#    when the app has them. A snapshot ref moves as soon as a menu opens.
+(playwright-cli -s=tour click "<target>" &)
 
 # d. Poll for the hit (0.5–1s interval, ~10s budget)
 curl -s http://127.0.0.1:7779/state          # until "stopped"
 
 # e. Harvest narration material
 curl -s http://127.0.0.1:7779/debug/callstack
-curl -s -X POST http://127.0.0.1:7779/debug/variables -d '{}'
-curl -s -X POST http://127.0.0.1:7779/debug/evaluate -d '{"expression":"<interesting var>"}'
+curl -s -X POST http://127.0.0.1:7779/debug/evaluate -d '{"expression":"JSON.stringify({ <the few locals this stop is about> })"}'
+#    Names unknown? Print the names only. The values can hold passwords, tokens
+#    and whole function bodies, so keep them out of the chat and off the disk:
+curl -s -X POST http://127.0.0.1:7779/debug/variables -d '{}' |
+  node -pe 'const r = JSON.parse(fs.readFileSync(0)); r.error || r.variables.map((v) => v.name).join("\n")'
 ```
 
 f. **Narrate in chat while paused.** The IDE window that owns the bridge is now showing the exact line. Explain like a senior onboarding a teammate, e.g.:
@@ -179,7 +197,22 @@ f. **Narrate in chat while paused.** The IDE window that owns the bridge is now 
 > 🧭 **Stop 2/5 — 新規モーダルの表示ロジック**
 > いまブラウザは「タスクを追加」ボタンを押した直後で止まっています。エディタに出ている `HomePage.useCallback[handleOpenModal]` (`src/pages/index.tsx:23`) が今回の新機能の入口で、この `setIsModalOpen(true)` が実行されると次のレンダーで `QuickAddTaskModal` (今回新規作成したコンポーネント) がマウントされます。コールスタックの上 2 段は React のイベントディスパッチなので読み飛ばして OK です。
 
-g. Pacing: default = ask the user (`次へ` / `深掘り (step into・変数展開・evaluate)` / `終了`). With `--auto`, continue immediately after narrating.
+g. Pacing: default = ask the user (`次へ` / `深掘り (step over・step into・evaluate)` / `終了`). With `--auto`, continue immediately after narrating.
+
+On `深掘り`, pick the step command by what you want to show:
+
+- `stepOver` finishes the line and stops on the next one. On `await loadX()` it shows the state after the `await`, so use it to explain an order of loading. Not when the next stop is inside that call: its line would run.
+- `stepInto` enters the call. On an `await` line the first one can stay on the same line and move only the column. Repeat it until `GET /debug/callstack` shows a new top frame.
+
+**Is the next stop in the same `await` chain?** Stay paused and swap the breakpoint, then go back to d for the next stop. Skip h and i until the last stop of the chain:
+
+```bash
+curl -s -X DELETE http://127.0.0.1:7779/breakpoint -d '{"file":"<abs file>","line":N}'
+curl -s -X POST http://127.0.0.1:7779/breakpoint -d '{"file":"<abs next file>","line":M}'
+curl -s -X POST http://127.0.0.1:7779/debug/continue
+```
+
+The click from c returns only after the last `continue` (164 s in one tour). Do not close and reopen the screen to hit the next line: that repeats the whole initialization.
 
 ```bash
 # h. Resume, disarm, capture the "after" state
@@ -200,7 +233,7 @@ If a breakpoint does not hit within the budget: remove it, note "this stop did n
 Save to `<project root>/tours/<feature-name>/README.md` (override location only if the user asks — e.g. zumen-fe conventions may prefer task asset dirs). Contents:
 
 1. Title, date, diff source (branch/PR), one-paragraph feature summary
-2. Per stop: narration text + before/after screenshots (relative links) + file:line + trigger
+2. Per stop: narration text + before/after screenshots (relative links) + file:line + trigger. Stops of one `await` chain share one before/after pair
 3. **deep-trace-extension replay table** in a fenced block (workspace-relative paths):
 
 ```markdown
@@ -223,7 +256,7 @@ playwright-cli -s=tour detach   # leaves Chrome open; kill it if the skill launc
 
 Report: stops toured / skipped, artifact path, replay instructions.
 
-## Known pitfalls (all runtime-verified 2026-07-15)
+## Known pitfalls (all seen in real tours)
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -234,12 +267,15 @@ Report: stops toured / skipped, artifact path, replay instructions.
 | `/health` connection refused | Bridge not running in any window, or another window owns 7779 | Install/start the bridge in the target project's window; stop it elsewhere |
 | `/health` OK but paused files open in the WRONG IDE window | Another window owns :7779 — the extension auto-starts in whichever window activates first | Identify the owner: `ps -p $(lsof -t -iTCP:7779 -sTCP:LISTEN) -o command=` (the workspace name appears in the process title). Run "Debug MCP Bridge: Stop Server" there, then "Start Server" in the target project's window |
 | Breakpoint never hits | Server-side/RSC line, wrong absolute path, or `urlFilter` mismatch (behind a reverse proxy the browser origin ≠ `localhost:<port>`) | Verify the line runs in the browser; use absolute file paths; filter on the browser-visible origin; check webRoot |
+| Breakpoint never hits after a login or a client-side navigation, and `/state` says `running` | The bridge stays on the page it attached to first ([vscode-debug-mcp#5](https://github.com/laststance/vscode-debug-mcp/issues/5)); `sessionName` still names that page | `POST /debug/stop`, then `/debug/launch` with the target screen open. Set the breakpoint after `sessionName` matches |
+| The next stop's line has already run after `continue` | Both stops are in one `await` chain of the same click | Swap the breakpoint while paused, then continue (Step 4-g) |
+| `/debug/variables` returns 150 KB or more | The scope values hold compiled function bodies ([vscode-debug-mcp#6](https://github.com/laststance/vscode-debug-mcp/issues/6)) | Read values with `/debug/evaluate` and `JSON.stringify({ ... })` |
 | Stale state after IDE-driven steps | Bridge misses events for sessions it didn't see start | Start bridge before `/debug/launch`; re-sync by calling `/state` after step commands |
 | Mount stop hits with `isOpen: false`, then again with `true` | Component is permanently mounted (modal toggled via `isOpen` prop), so the "mount" line runs on every parent re-render | Expected — evaluate the prop at each hit and continue past the pre-open hit; narrate the always-mounted structure as a finding |
 | `/debug/evaluate` fails `X is not defined` for an imported util | evaluate resolves only closure-captured variables in the paused frame; module imports are compiled to webpack bindings | Evaluate captured locals/props only, or inline the util's logic into the expression |
 | `playwright-cli upload` shows help / does nothing for multiple files | `upload` answers a pending filechooser and takes exactly ONE file argument; a second arg makes commander print help and drop the chooser | Multi-file: `drop <dropzone-ref> --path a --path b` (repeatable). Single-file: `click` the chooser button, then `upload <file>` immediately |
 | App breaks mid-tour with a ReferenceError on a garbled identifier | While paused the file is open AND focused in the IDE — a stray keystroke (e.g. IME character) plus autosave edits the source and HMR reloads it | Prevented by Step 3's `debug.focusEditorOnBreak: false` + `debug.focusWindowOnBreak: false` (file still reveals, never takes focus). The per-stop git guard (Step 4-i) catches anything that slips through — no extension change needed |
-| Element refs (`e6` etc.) stop matching after a stop | HMR reload / navigation invalidates snapshot refs | Re-run `snapshot` after every reload or HMR event before interacting |
+| Element refs (`e6` etc.) stop matching, or click another button | HMR reload, navigation or an opened menu renumbers snapshot refs | Target `getByTestId(...)` or the visible text from the start. With refs, re-run `snapshot` right before each click |
 
 ## Phase 2 backlog (do not attempt in MVP)
 
