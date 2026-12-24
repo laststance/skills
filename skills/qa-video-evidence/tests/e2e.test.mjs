@@ -34,6 +34,14 @@ function okAsync(...args) {
   });
 }
 
+/** Wait for every operation to end before the first failure is thrown, so none outlives the test and its cleanup. */
+async function allDone(operations) {
+  const results = await Promise.allSettled(operations);
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+  return results.map((result) => result.value);
+}
+
 /** Evaluate an expression in the recorded page through `pw` and return its value. */
 function evalInPage(run, expression) {
   return JSON.parse(ok('pw', '--run', run, '--', '--raw', 'eval', expression).trim());
@@ -327,7 +335,7 @@ describe('demo app, end to end', () => {
     };
 
     // Act
-    const folders = await Promise.all([record(), sleep(1000).then(record)]);
+    const folders = await allDone([record(), sleep(1000).then(record)]);
 
     // Assert
     const summaries = folders.map((folder) => JSON.parse(fs.readFileSync(path.join(folder, 'summary.json'), 'utf8')));
@@ -354,16 +362,22 @@ describe('demo app, end to end', () => {
 
   // protects=opens in the same second get their own folder and browser, also when two folders under different --out folders have one name, a token in the plan stays out of the run folder, and a run given up before stop can be found and closed the way SKILL.md says; fails_when=the run's plan.json holds the token, two opens print one folder, two folders of one name share a browser, a folder name breaks <name>-<YYYYMMDD-HHMMSS>, pw -- list misses the open browser, or pw -- close leaves it open; no_claim=none beyond protects
   test('opens in the same second get separate runs, and pw list and pw close find and close an abandoned one', async () => {
-    // Arrange: start early in a second, so every open reads the same stamp.
+    // Arrange: start early in a second, so both opens read the same stamp.
     const elsewhere = path.join(out, 'elsewhere');
     const plan = path.join(out, 'plan-with-url.json');
     fs.writeFileSync(plan, JSON.stringify({ ...JSON.parse(fs.readFileSync(PLAN, 'utf8')), goal: 'Open /login?token=abc123&tab=2' }));
     await sleep(1000 - (Date.now() % 1000));
-    const args = ['open', '--plan', plan, '--url', url, '--out'];
+    const args = ['open', '--plan', plan, '--url', url, '--out', out];
 
     // Act
-    const folders = (await Promise.all([okAsync(...args, out), okAsync(...args, out), okAsync(...args, elsewhere)])).map((text) => text.trim());
-    const sameName = openSessions(path.basename(folders[2]));
+    const folders = (await allDone([okAsync(...args), okAsync(...args)])).map((text) => text.trim());
+    // A run folder of the same name under another --out folder, with a browser of its own.
+    const twin = path.join(elsewhere, path.basename(folders[0]));
+    fs.mkdirSync(twin, { recursive: true });
+    fs.copyFileSync(path.join(folders[0], 'plan.json'), path.join(twin, 'plan.json'));
+    ok('pw', '--run', twin, '--', 'open', 'about:blank');
+    folders.push(twin);
+    const sameName = openSessions(path.basename(twin));
     const listed = folders.map((folder) => ok('pw', '--run', folder, '--', 'list'));
     // The temp folder is a symlink on macOS: `/var/…` and `/private/var/…` must name one session.
     for (const folder of folders) ok('pw', '--run', fs.realpathSync.native(folder), '--', 'close');

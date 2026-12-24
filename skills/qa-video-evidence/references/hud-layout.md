@@ -59,7 +59,7 @@ A long id is a UUID, or a run of 16 or more letters and digits with at least one
 
 A user name that is a long id is hidden too, and `;name=value` in a path is masked like a query pair.
 
-The rules apply to request URLs and to every URL inside the plan, a console line, `--text`, `doing`, `--mark` or `--note`. Of a relative URL in a console line (`/api/x?token=…`), only the query and fragment are masked: its path looks like any file path. URLs are masked before they reach disk, so `timeline.jsonl`, `hud-states.json` and `summary.json` never hold the hidden part. The rest of a console line is kept as is. `.playwright-cli/` holds `playwright-cli`'s own page snapshots and console log, which are not masked. Headers and bodies are never captured.
+The rules apply to request URLs and to every URL inside the plan, a console line, `--text`, `doing`, `--mark` or `--note`. Of a relative URL in a console line (`/api/x?token=…`), only the query and fragment are masked: its path looks like any file path. A URL ends where Japanese punctuation or Japanese text follows it. URLs are masked before they reach disk, so `timeline.jsonl`, `hud-states.json` and `summary.json` never hold the hidden part. The rest of a console line is kept as is. `.playwright-cli/` holds `playwright-cli`'s own page snapshots and console log, which are not masked. Headers and bodies are never captured.
 
 ## Real time and fast-forward
 

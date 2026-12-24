@@ -363,6 +363,8 @@ async function doctor() {
       mustSucceed(playwright(appSession(scratch), scratch, ['open', 'about:blank']), 'playwright-cli open');
       const kind = runCode(appSession(scratch), scratch, 'async page => typeof (page.screencast && page.screencast.start)');
       if (kind !== 'function') problems.push(`playwright-cli: page.screencast.start is ${kind}, not a function`);
+      // `act --mark` resolves its target with this command, which older releases do not have.
+      if (playwright(appSession(scratch), scratch, ['--raw', 'generate-locator', 'body']).status !== 0) problems.push('playwright-cli: generate-locator does not work, so act --mark cannot; update playwright-cli');
     } catch (error) {
       problems.push(`playwright-cli: ${error.message.split('\n')[0]}`);
     } finally {
@@ -371,7 +373,7 @@ async function doctor() {
     }
   }
   for (const line of problems) console.log(line);
-  if (problems.length === 0) console.log(`ok: node ${process.versions.node}, playwright-cli ${pw.stdout.trim()} (${pwPath}), ffmpeg with libx264, ffprobe, page.screencast`);
+  if (problems.length === 0) console.log(`ok: node ${process.versions.node}, playwright-cli ${pw.stdout.trim()} (${pwPath}), ffmpeg with libx264, ffprobe, page.screencast, generate-locator`);
   return problems.length === 0 ? 0 : 1;
 }
 

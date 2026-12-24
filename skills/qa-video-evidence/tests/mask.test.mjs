@@ -153,6 +153,34 @@ test('masking a console line masks every URL in it and keeps the text and punctu
   ]);
 });
 
+// protects=Japanese text around a URL stays readable, and only the URL is masked; fails_when=the port, a plain value or the text after a URL is hidden, or a secret or a long id after the cut shows; no_claim=scripts other than Japanese
+test('masking keeps Japanese text that follows a URL with no space', () => {
+  // Arrange
+  const lines = [
+    '開発サーバー（http://localhost:3000）',
+    'http://localhost:3000で確認',
+    'URLが/orders?status=openになることを確認。',
+    '（http://localhost:3000/orders?status=open）を開く',
+    '/a?x=1、/b?token=abc123を開いて、一覧の先頭に新しい注文が出ることと、件数が一つ増えることを確認する。',
+    'https://x.com/a。を/AKIAIOSFODNN7EXAMPLE12',
+    'https://x.com/a。を?token=abc123',
+  ];
+
+  // Act
+  const masked = lines.map(maskText);
+
+  // Assert
+  assert.deepEqual(masked, [
+    '開発サーバー（http://localhost:3000）',
+    'http://localhost:3000で確認',
+    'URLが/orders?status=openになることを確認。',
+    '（http://localhost:3000/orders?status=open）を開く',
+    '/a?x=1、/b?token=***を開いて、一覧の先頭に新しい注文が出ることと、件数が一つ増えることを確認する。',
+    'https://x.com/a。を/AKIA***',
+    'https://x.com/a。を?token=***',
+  ]);
+});
+
 // protects=no way to write a URL in a console line gets a secret onto the video; fails_when=any shape of URL below, in any of the wrappings, still shows the secret; no_claim=the shapes and secrets listed; a long id in a relative path is documented as kept
 test('masking hides the secret in every shape of URL a console line can hold', () => {
   // Arrange

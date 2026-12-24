@@ -37,7 +37,7 @@ Shell variables do not last from one tool call to the next. Set `QVE`, and `RUN`
 
 | Command | Does |
 |---|---|
-| `node "$QVE" doctor` | Checks Node ≥ 20, `playwright-cli`, `ffmpeg` + `ffprobe` with `libx264`, and `page.screencast`. Prints the version and path of the `playwright-cli` it uses. Exit 1 with one line per missing item. |
+| `node "$QVE" doctor` | Checks Node ≥ 20, `playwright-cli`, `ffmpeg` + `ffprobe` with `libx264`, `page.screencast` and `generate-locator`. Prints the version and path of the `playwright-cli` it uses. Exit 1 with one line per missing item. |
 | `node "$QVE" is-local <url>` | Exit 0 when the host resolves only to loopback addresses, else 1. |
 | `node "$QVE" open --plan <file> --url <url> [--out <dir>]` | Checks the plan (exit 2, one line per violation), opens a 1280×800 browser session and prints the run folder. |
 | `node "$QVE" pw --run <dir> -- <playwright-cli args>` | Runs a `playwright-cli` command in the session and writes no timeline event. For sign-in, exploring and verifying. |

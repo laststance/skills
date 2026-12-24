@@ -26,6 +26,9 @@ const SCHEME = /[a-z][a-z0-9+.-]{0,30}:\/\//gi;
 /** An absolute URL at the very start of the text. */
 const NEXT_URL = /^[a-z][a-z0-9+.-]{0,30}:\/\//i;
 
+/** Where text with no space before it goes on after a URL: at CJK punctuation, or where a CJK letter follows a Latin one or a digit (`:3000で`). */
+const CJK_TEXT = /[\u3001-\u3003\u3008-\u3011\u3014-\u301b\uff01-\uff0f\uff1a-\uff20\uff3b-\uff3d\uff5b-\uff65\u2026\u30fb]|(?<=[a-z0-9])[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/iu;
+
 /** Where the query, fragment or path parameters of a URL start. */
 const SEPARATOR = /[?&#]|;[\w-]+=/g;
 
@@ -154,7 +157,8 @@ export function maskUrl(url) {
  * In quotes (`{"url":"…"}`) it ends at the closing one: not inside `{}` or
  * `[]`, and only where a delimiter or the end follows, so `o'brien` and
  * `token="…"` go on. Otherwise it runs to the end of the word, without the
- * punctuation of the sentence. A comma ends it when another URL follows.
+ * punctuation of the sentence. A comma ends it when another URL follows, and
+ * {@link CJK_TEXT} always: Japanese puts no space after a URL.
  *
  * @param word - Text with no space in it.
  * @param since - Where the part of `word` that is not masked yet starts.
@@ -174,6 +178,7 @@ function urlEnd(word, since, from) {
     // JSON or a quoted string in the URL: a comma in it joins no URLs. An apostrophe in a word is neither.
     inValue ||= '"`{'.includes(word[i]) || (word[i] === "'" && word[i - 1] === '=');
     if (word[i] === ',' && !inValue && NEXT_URL.test(word.slice(i + 1, i + 35))) return i;
+    if (word[i] > '\u007f' && !inValue && CJK_TEXT.test(word.slice(i - 1, i + 1))) return i;
   }
   // The lookbehind starts each try at the head of a run, so a long `.....` stays fast.
   const tail = word.slice(from).match(/(?<![)\]}>.,;:!?"'`])[)\]}>.,;:!?"'`]+$/)?.[0] ?? '';
@@ -198,18 +203,20 @@ function maskWord(word) {
   let since = 0;
   let scheme = -2;
   let separator = -2;
+  // Text right after a URL can be the rest of its path (`/a。を/<long id>`), so long ids in it are cut too.
+  const between = (text) => (since > 0 && text[0] > '\u007f' ? maskPath(text) : text);
   for (;;) {
     // Search on only once the last hit is behind us, so a long list of URLs stays fast.
     if (scheme !== -1 && scheme < since) scheme = searchFrom(SCHEME, word, since);
     if (separator !== -1 && separator < since) separator = searchFrom(SEPARATOR, word, since);
     // With no scheme, it takes a `/` before the separator or a `=` after it to make a URL: `R&D` and `ready?` are text.
     const relative = separator !== -1 && (word.slice(since, separator).includes('/') || word.includes('=', separator));
-    if (scheme === -1 && !relative) return out + word.slice(since);
+    if (scheme === -1 && !relative) return out + between(word.slice(since));
     const absolute = scheme !== -1 && (!relative || scheme < separator);
     const from = absolute ? scheme : separator;
     const to = Math.max(urlEnd(word, since, from), from + 1);
     const url = word.slice(from, to);
-    out += word.slice(since, from) + (absolute ? maskUrl(url) : maskRelative(url));
+    out += between(word.slice(since, from)) + (absolute ? maskUrl(url) : maskRelative(url));
     since = to;
   }
 }
