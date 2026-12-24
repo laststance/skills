@@ -72,7 +72,7 @@ Run `node "$QVE" doctor`. On exit 1, report the lines it printed and stop.
 | Branch, or nothing | The diff against the base branch |
 | Free text | As given |
 
-A test plan from the caller, such as `/qa`, wins over all three.
+What the caller, such as `/qa`, asks to verify wins over all three: a test plan, or its main flows and findings. A plan holds at most 8 steps. When there is more, take the findings first, most severe first, then the main flows.
 
 ### 3. Find the start URL
 
@@ -146,7 +146,7 @@ In the video, `timeline.jsonl`, `hud-states.json` and `summary.json`, every URL 
 
 ## gstack `/qa` and `/qa-only`
 
-[references/gstack-qa-override.md](references/gstack-qa-override.md) holds a `CLAUDE.md` bullet that makes both leave a video beside their report.
+[references/gstack-qa-override.md](references/gstack-qa-override.md) holds a `CLAUDE.md` bullet that makes both leave a video beside their report, and says when in each run to record.
 
 ## Out of scope
 
