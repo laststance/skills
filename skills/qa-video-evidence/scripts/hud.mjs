@@ -26,6 +26,7 @@ export const LABELS = {
     api: 'API 通信(このステップ・実際の所要時間)',
     console: 'console のエラー・警告(このステップ)',
     none: '(なし)',
+    noCalls: '(まだ通信なし)',
     pending: '通信中',
     earlier: '前に {n} 件',
     more: 'ほか {n} 項目',
@@ -56,6 +57,7 @@ export const LABELS = {
     api: 'API calls (this step, real duration)',
     console: 'console errors and warnings (this step)',
     none: '(none)',
+    noCalls: '(no calls yet)',
     pending: 'pending',
     earlier: '{n} earlier',
     more: '{n} more',
@@ -234,7 +236,7 @@ function stepBody(state) {
        </div>`
     : '';
   const earlier = state.api.hiddenBefore > 0 ? `<div class="earlier">${esc(fill(labels.earlier, { n: state.api.hiddenBefore }))}</div>` : '';
-  const rows = state.api.rows
+  const calls = state.api.rows
     .map((row) => {
       const durationCls = row.status === '…' ? 'pending' : row.status === 'ERR' ? 'fail' : '';
       const params = row.params.map((p) => `<div class="param nowrap">${esc(p)}</div>`).join('');
@@ -242,6 +244,7 @@ function stepBody(state) {
       return `<div class="row"><span class="status ${statusClass(row.status)}">${esc(row.status)}</span><span class="method">${esc(row.method)}</span><span class="path nowrap">${esc(row.path)}</span><span class="duration ${durationCls}">${esc(row.duration)}</span></div>${params}${more}<div class="gap"></div>`;
     })
     .join('');
+  const rows = calls || `<div class="log muted">${esc(labels.noCalls)}</div>`;
   const logs = state.console.length
     ? state.console.map((c) => `<div class="log ${c.level === 'error' ? 'fail' : 'pending'}">${esc(c.text)}</div>`).join('')
     : `<div class="log muted">${esc(labels.none)}</div>`;
@@ -300,7 +303,7 @@ const BODIES = {
 /**
  * Draw one HUD still as a full 1920×1080 HTML page.
  *
- * `render` loads the page in the `qa-video-evidence-hud` session and saves a
+ * `render` loads the page in the run's HUD session and saves a
  * transparent PNG that `ffmpeg` lays over the video. A step still is opaque
  * in the top band and side panel and transparent over the app; a card still
  * is a 0.92-alpha dark sheet over `first.png` or `last.png`. Reads only the

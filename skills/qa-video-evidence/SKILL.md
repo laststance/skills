@@ -18,10 +18,9 @@ Two passes:
 
 <essential_principles>
 
-- Never put a password or token in `--text`, `doing`, `--mark` or the plan. All four are drawn on the video.
+- Never put a password or token in `--text`, `doing`, `--mark`, `--note` or the plan. All five are drawn on the video.
 - Sign in before `record`. Nothing before `record` is in the video.
 - One tab only. Popups and new tabs are not shown.
-- One run at a time on a machine. Every run uses the browser session `qa-video-evidence`, so two runs at once collide.
 - The video always renders. A failed check or a broken step becomes an `ng` or `skipped` result, never a stopped run.
 
 </essential_principles>
@@ -38,7 +37,7 @@ Shell variables do not last from one tool call to the next. Set `QVE`, and `RUN`
 
 | Command | Does |
 |---|---|
-| `node "$QVE" doctor` | Checks Node ≥ 20, `playwright-cli`, `ffmpeg` + `ffprobe` with `libx264`, and `page.screencast`. Exit 1 with one line per missing item. |
+| `node "$QVE" doctor` | Checks Node ≥ 20, `playwright-cli`, `ffmpeg` + `ffprobe` with `libx264`, `page.screencast` and `generate-locator`. Prints the version and path of the `playwright-cli` it uses. Exit 1 with one line per missing item. |
 | `node "$QVE" is-local <url>` | Exit 0 when the host resolves only to loopback addresses, else 1. |
 | `node "$QVE" open --plan <file> --url <url> [--out <dir>]` | Checks the plan (exit 2, one line per violation), opens a 1280×800 browser session and prints the run folder. |
 | `node "$QVE" pw --run <dir> -- <playwright-cli args>` | Runs a `playwright-cli` command in the session and writes no timeline event. For sign-in, exploring and verifying. |
@@ -50,10 +49,12 @@ Shell variables do not last from one tool call to the next. Set `QVE`, and `RUN`
 | `node "$QVE" prep --run <dir> start\|end` | Marks setup that is not an 操作. |
 | `node "$QVE" result --run <dir> <n> ok\|ng\|skipped [--note "<text>"]` | Sets the result of step n. |
 | `node "$QVE" stop --run <dir>` | Stops recording and closes the session. |
-| `node "$QVE" render --run <dir> [--lang ja\|en]` | Writes the mp4, `summary.json` and `hud-states.json`. |
+| `node "$QVE" render --run <dir> [--lang ja\|en]` | Writes the mp4, `summary.json` and `hud-states.json`, and prints the mp4 path. Prints one warning line on stderr per outside host the app sent writes to. |
 | `node "$QVE" verify --run <dir>` | Checks the mp4 with `ffprobe` and writes `contact-sheet.jpg`. |
 
-`--mark` works with `click`, `dblclick`, `fill`, `hover`, `select`, `check`, `uncheck` and `drag`. With any other command `act` exits 2.
+`--mark` works with `click`, `dblclick`, `fill`, `hover`, `select`, `check`, `uncheck` and `drag`. With any other command `act` exits 2. The target is a snapshot ref (`e12`), a CSS selector or a locator expression (`"getByRole('button', { name: 'Save' })"`).
+
+When the mark cannot be drawn, `act` prints the reason and exits 2. It has not run the command and has written no event. Fix the target, or drop `--mark` to run the command unmarked.
 
 ## Workflow
 
@@ -78,6 +79,8 @@ A test plan from the caller, such as `/qa`, wins over all three.
 Use `--url`. Without it, look in the project docs. If they do not say, ask in chat.
 
 Run `node "$QVE" is-local <url>`. If it exits 1 and the run changes data, ask once in chat before `record`.
+
+A local app can still write to outside hosts. Before `record`, look in the project's env files and layout for session recorders, analytics and remote APIs, so you know where the run will send data.
 
 ### 4. Write `plan.json`
 
@@ -119,6 +122,7 @@ node "$QVE" result --run "$RUN" 1 ok
 
 - A check fails, or an `act` exits non-zero twice: `result <n> ng --note "<what went wrong>"`, then go to the next step.
 - A step cannot start: `step <n>`, then `result <n> skipped --note "<why>"`.
+- You give up the run before `stop`: its browser stays open. Look for it with `node "$QVE" pw --run "$RUN" -- list` and close it with `node "$QVE" pw --run "$RUN" -- close`. Never look with a bare `playwright-cli list`: a machine can hold two installs, and neither lists the other's sessions.
 
 ### 8. Stop, render, verify
 
@@ -130,15 +134,15 @@ node "$QVE" verify --run "$RUN"
 
 Read `$RUN/contact-sheet.jpg`: one frame per step and the summary card. [references/hud-layout.md](references/hud-layout.md) says what each region should show.
 
-Report the mp4 path and each step's result.
+Report the mp4 path, each step's result, and which outside hosts the app sent writes to: `outsideWrites` in `summary.json`. It counts failed requests too.
 
 ## Output
 
 - Folder: `--out`, else `$QA_VIDEO_EVIDENCE_DIR`, else `~/qa-video-evidence/<basename of the git top level>/`.
 - Video: `<out>/<name>-<YYYYMMDD-HHMMSS>.mp4`.
-- Run folder `<out>/<name>-<YYYYMMDD-HHMMSS>/`: `plan.json`, `timeline.jsonl`, `raw.webm`, `first.png`, `last.png`, `summary.json`, `hud-states.json`, `contact-sheet.jpg`.
+- Run folder `<out>/<name>-<YYYYMMDD-HHMMSS>/`: `plan.json`, `timeline.jsonl`, `raw.webm`, `first.png`, `last.png`, `summary.json`, `hud-states.json`, `contact-sheet.jpg`, `cli.config.json`, `.playwright-cli/`.
 
-Query values that look like secrets are masked before they reach disk. Request headers and bodies are never captured. Personal data on the page itself is not blurred.
+In the video, `timeline.jsonl`, `hud-states.json` and `summary.json`, every URL is masked, also one inside console text, a note or the plan: a query value shows only when it is plain, such as a word, number or date, and a long id in the path keeps only its first 4 characters. A secret outside a URL is not masked: watch the video before you share it. `playwright-cli` writes its own page snapshots and console log to `.playwright-cli/`, and those are not masked: leave that folder out when you share a run folder. Request headers and bodies are never captured. Personal data on the page itself is not blurred.
 
 ## gstack `/qa` and `/qa-only`
 

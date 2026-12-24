@@ -28,7 +28,7 @@ Colors: top band `#111827`, side panel `#0b1220`, text `#e5e7eb`, muted `#9ca3af
 - `確認事項`: the current line is orange with `▶`. A failed line is red with `✕`. A passed check has no mark: its line returns to plain text.
 - `操作`: 5 lines, the current one plus up to 2 before and 2 after. Current is orange with `▶`, past is plain, future is muted.
 - An 操作 is current from its `act-start` until the next `act-start` in the same step, idle time included. Before a step's first `act`, every line is future and the list starts at the first line.
-- Before the first `step` event the top band holds only the clock.
+- Before the first `step` event the top band holds only the clock and any fast-forward badge.
 
 ## Side panel
 
@@ -36,6 +36,7 @@ Colors: top band `#111827`, side panel `#0b1220`, text `#e5e7eb`, muted `#9ca3af
 - Console block, 280 px.
 - When rows do not fit, the oldest drop first and `前に N 件` counts them.
 - A row is a `fetch` or `xhr` request that started in the step on screen, oldest first: status (`…` while pending) · method · pathname (cut at 34 chars with `…`) · `<n>ms` or `通信中`.
+- With no call yet in the step, one muted line: `(まだ通信なし)`.
 - Under a row: up to 3 `key=value` query lines, then `ほか N 項目`.
 - A failed request shows `ERR` in the fail color and its time until failure in ms.
 - A request belongs to the step in which it started. After the next `step` event the panel lists only the new step's requests.
@@ -43,13 +44,22 @@ Colors: top band `#111827`, side panel `#0b1220`, text `#e5e7eb`, muted `#9ca3af
 
 ## Masking
 
-A query value becomes `***` when its key matches
+A query value is shown only when it is plain. It becomes `***` when one of these is true:
 
-```
-/token|secret|signature|sig|credential|password|passwd|auth|session|cookie|key|code|^x-amz-|^x-goog-/i
-```
+- Its key matches:
 
-or when the value is longer than 40 chars. URLs are masked as they leave the browser, so `timeline.jsonl` and `summary.json` never hold an unmasked value. Headers and bodies are never captured.
+  ```
+  /token|secret|signature|sig|credential|password|passwd|auth|session|cookie|key|code|^x-amz-|^x-goog-/i
+  ```
+
+- It is longer than 40 chars.
+- It holds anything but words, numbers and simple punctuation: a URL, JSON, another query, an address. Dates, lists and simple paths are plain (`2026-12-01`, `1,2`, `image/png`).
+
+A long id is a UUID, or a run of 16 or more letters and digits with at least one digit. A path segment that holds one becomes its first 4 chars and `***`: `/8f3kd92mfa01lq7x/3` becomes `/8f3k***/3`. A long id as a plain query value stays (`id=<UUID>`). The password in `scheme://user:password@host` becomes `***`. The host is never cut, and the fragment of an absolute URL is dropped.
+
+A user name that is a long id is hidden too, and `;name=value` in a path is masked like a query pair.
+
+The rules apply to request URLs and to every URL inside the plan, a console line, `--text`, `doing`, `--mark` or `--note`. Of a relative URL in a console line (`/api/x?token=…`), only the query and fragment are masked: its path looks like any file path. A URL ends where Japanese punctuation or Japanese text follows it. URLs are masked before they reach disk, so `timeline.jsonl`, `hud-states.json` and `summary.json` never hold the hidden part. The rest of a console line is kept as is. `.playwright-cli/` holds `playwright-cli`'s own page snapshots and console log, which are not masked. Headers and bodies are never captured.
 
 ## Real time and fast-forward
 
@@ -86,7 +96,9 @@ API durations are always the real ones, also inside a fast-forwarded stretch.
 
 ## Mark in the page
 
-`act --mark "<label>"` draws a fixed-position `div#__qa_video_evidence_mark` on the target: `pointer-events: none`, 3 px `#f59e0b` border, label chip above. A navigation removes it with the page.
+`act --mark "<label>"` draws a fixed-position `div#__qa_video_evidence_mark` on the target: `pointer-events: none`, 3 px `#f59e0b` border, label chip above (below when the target is 32 px or less from the top). `act` removes it after the command; a navigation removes it with the page. The chip is in a closed shadow root, so no locator matches the label's text.
+
+`playwright-cli generate-locator` resolves the target, so a mark takes a snapshot ref, a CSS selector or a locator expression. The mark is drawn before `act-start` is written. When it cannot be drawn, `act` exits 2, runs nothing and writes no event.
 
 ## `en` labels
 
@@ -101,6 +113,7 @@ API durations are always the real ones, also inside a fast-forwarded stretch.
 | `ほか N 項目` | `N more` |
 | `console のエラー・警告(このステップ)` | `console errors and warnings (this step)` |
 | `(なし)` | `(none)` |
+| `(まだ通信なし)` | `(no calls yet)` |
 | `早送り:` | `Fast-forward:` |
 | `秒` (badge unit) | `s` |
 | `応答待ち` | `waiting for response` |
@@ -120,7 +133,7 @@ API durations are always the real ones, also inside a fast-forwarded stretch.
 
 ## Files a run leaves
 
-Run folder `<out>/<name>-<YYYYMMDD-HHMMSS>/`: `plan.json`, `timeline.jsonl`, `raw.webm`, `first.png`, `last.png`, `summary.json`, `hud-states.json`, `contact-sheet.jpg`.
+Run folder `<out>/<name>-<YYYYMMDD-HHMMSS>/`: `plan.json`, `timeline.jsonl`, `raw.webm`, `first.png`, `last.png`, `summary.json`, `hud-states.json`, `contact-sheet.jpg`, `cli.config.json`, `.playwright-cli/`.
 
 Video `<out>/<name>-<YYYYMMDD-HHMMSS>.mp4`: H.264 `yuv420p`, 1920×1080, 30 fps, CRF 20, `+faststart`, no audio.
 
@@ -132,6 +145,7 @@ Video `<out>/<name>-<YYYYMMDD-HHMMSS>.mp4`: H.264 `yuv420p`, 1920×1080, 30 fps,
   "durationSec": 41.3, "recordedSec": 55.2, "consoleCount": 1,
   "steps": [{ "n": 1, "title": "…", "result": "ok", "note": null, "startSec": 8.0, "apiCount": 1 }],
   "requests": [{ "step": 1, "method": "GET", "path": "/data.json", "status": 200, "durationMs": 512, "startedAtSec": 9.4, "finishedAtSec": 9.9 }],
+  "outsideWrites": [{ "host": "example.invalid", "method": "POST", "count": 1 }],
   "fastForward": [{ "reason": "writing-notes", "realSec": 9.0, "playedSec": 1.125, "atSec": 11.2 }]
 }
 ```
@@ -140,6 +154,7 @@ Video `<out>/<name>-<YYYYMMDD-HHMMSS>.mp4`: H.264 `yuv420p`, 1920×1080, 30 fps,
 - `result` is `ok`, `ng` or `skipped`.
 - A request with no response when the recording stops has `status`, `durationMs` and `finishedAtSec` set to `null`.
 - A step with no `step` event has `startSec: null`.
+- `outsideWrites` has one entry per outside host and method, in first-seen order, and is `[]` when there is none. It counts every `POST`, `PUT`, `PATCH` and `DELETE` in `timeline.jsonl`, also a form post or a `navigator.sendBeacon`, which the API block does not show, and a request that failed. A host is outside unless it resolves only to loopback addresses when `render` runs.
 
 ### `hud-states.json`
 
@@ -165,5 +180,5 @@ One entry per HUD still. A new still is drawn when the HUD state or the clock's 
 - A `console` entry is `{ "level": "error" | "warning", "text" }`.
 - A `title` still has `card: { "title", "goal", "environment", "recordedAt", "stepCount" }`; a `steps` still has `card: { "steps": [{ "n", "title" }] }`.
 - On the summary card, `summary` is `[{ "n", "title", "result", "note", "videoTime", "api" }]` with display strings (`問題なし`, `00:08.0`, `1 件`).
-- Each entry also has `labels`: the label strings drawn on that still, in the render language (`checks`, `doing`, `operations`, `api`, `console` on a step still). Labels with a count keep a `{n}` slot (`前に {n} 件`, `ほか {n} 項目`) that the still fills.
+- Each entry also has `labels`: the label strings drawn on that still, in the render language (`checks`, `doing`, `operations`, `api`, `console`, `none`, `noCalls`, `earlier`, `more` on a step still). Labels with a count keep a `{n}` slot (`前に {n} 件`, `ほか {n} 項目`) that the still fills.
 - The clock floors to the second. `動画の時刻` rounds to 0.1 s.

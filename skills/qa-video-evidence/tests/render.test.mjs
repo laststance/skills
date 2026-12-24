@@ -4,56 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../scripts/qa-video-evidence.mjs');
-const LOCK = path.join(os.tmpdir(), 'qa-video-evidence-tests.lock');
 const T0 = 1_800_000_000_000;
 
-/**
- * Hold one lock folder in the OS temp dir while this file uses the
- * playwright-cli session names, which are global. render.test.mjs and
- * e2e.test.mjs both take it, so node --test can run them in parallel.
- */
-async function holdSessionLock() {
-  for (;;) {
-    try {
-      fs.mkdirSync(LOCK);
-      fs.writeFileSync(path.join(LOCK, 'pid'), String(process.pid));
-      return () => fs.rmSync(LOCK, { recursive: true, force: true });
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      // A lock whose owner died is stale; a missing pid file means it is being written.
-      const pid = lockOwner();
-      if (pid > 0 && !isAlive(pid)) fs.rmSync(LOCK, { recursive: true, force: true });
-      await sleep(250);
-    }
-  }
-}
-
-/** The pid in the lock folder, or 0 while it is not written yet. */
-function lockOwner() {
-  try {
-    return Number(fs.readFileSync(path.join(LOCK, 'pid'), 'utf8')) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Session names `playwright-cli list` reports. */
-function openSessions() {
+/** Open sessions of the runs whose folder has this name. Other runs on the machine are not ours to judge. */
+function openSessions(folder) {
   const list = spawnSync('playwright-cli', ['list'], { cwd: os.tmpdir(), encoding: 'utf8' });
-  return [...list.stdout.matchAll(/^- ([\w-]+):$/gm)].map((m) => m[1]);
+  return [...list.stdout.matchAll(/^- (.+):$/gm)].map((m) => m[1]).filter((name) => name.includes(`-${folder}-`));
 }
 
 /** The RGB of one pixel of a video at a time, as [r, g, b]. */
@@ -75,15 +34,13 @@ function ffprobe(file) {
 
 // Hooks are scoped to this suite so it also runs safely in one process with the other files (tests/index.js).
 describe('render from a canned timeline (no app session)', () => {
-  let release;
   let out;
   let run;
   let rendered;
 
-  before(async () => {
-    release = await holdSessionLock();
+  before(() => {
     out = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-video-evidence-render-'));
-    run = path.join(out, 'canned-20261215-120000');
+    run = path.join(out, `canned-${process.pid}`);
     fs.mkdirSync(run);
     fs.writeFileSync(
       path.join(run, 'plan.json'),
@@ -91,7 +48,7 @@ describe('render from a canned timeline (no app session)', () => {
         name: 'canned',
         lang: 'ja',
         title: 'Canned render',
-        goal: 'Render works without an app session',
+        goal: 'Render works without /login?token=abc123',
         environment: ['ffmpeg testsrc'],
         steps: [{ title: 'Load data', checks: ['The JSON shows'] }],
       }),
@@ -103,11 +60,22 @@ describe('render from a canned timeline (no app session)', () => {
       { t: T0 + 200, type: 'doing', text: 'Loading the data' },
       { t: T0 + 300, type: 'check', i: 1, state: 'start' },
       { t: T0 + 500, type: 'act-start', text: 'Click Load', mark: 'Load' },
-      { t: T0 + 700, type: 'request', id: 1, method: 'GET', url: 'http://127.0.0.1:3000/data.json?token=***&id=5', resourceType: 'fetch' },
+      { t: T0 + 700, type: 'request', id: 1, method: 'GET', url: 'http://127.0.0.1:3000/data.json?token=abc123&id=5', resourceType: 'fetch' },
       { t: T0 + 1200, type: 'response', id: 1, status: 200, failed: false },
+      // Writes that no API row shows: beacons, form posts and an upload, to this machine and to outside hosts.
+      { t: T0 + 1300, type: 'request', id: 2, method: 'POST', url: 'http://127.0.0.1:3000/beacon', resourceType: 'ping' },
+      { t: T0 + 1310, type: 'request', id: 3, method: 'POST', url: 'http://localhost:3000/form', resourceType: 'document' },
+      { t: T0 + 1320, type: 'request', id: 4, method: 'DELETE', url: 'http://[::1]:3000/row/1', resourceType: 'other' },
+      { t: T0 + 1330, type: 'request', id: 5, method: 'PUT', url: 'https://bucket.example.invalid/1', resourceType: 'other' },
+      { t: T0 + 1340, type: 'request', id: 6, method: 'POST', url: 'https://example.invalid/collect', resourceType: 'ping' },
+      { t: T0 + 1350, type: 'request', id: 7, method: 'PUT', url: 'https://bucket.example.invalid/2', resourceType: 'other' },
+      { t: T0 + 1360, type: 'request', id: 8, method: 'POST', url: 'https://bucket.example.invalid/form', resourceType: 'document' },
+      { t: T0 + 1370, type: 'request', id: 9, method: 'GET', url: 'https://cdn.example.invalid/a.js', resourceType: 'script' },
+      { t: T0 + 1380, type: 'request', id: 10, method: 'PATCH', url: 'https://example.invalid/row/1', resourceType: 'other' },
+      { t: T0 + 1390, type: 'request', id: 11, method: 'DELETE', url: 'https://example.invalid/row/1', resourceType: 'other' },
       { t: T0 + 2700, type: 'act-end', exitCode: 0 },
       { t: T0 + 3000, type: 'check', i: 1, state: 'pass' },
-      { t: T0 + 3100, type: 'result', n: 1, result: 'ok' },
+      { t: T0 + 3100, type: 'result', n: 1, result: 'ok', note: 'GET /x?token=abc123 gave 200' },
       { t: T0 + 5700, type: 'video-stop' },
     ];
     fs.writeFileSync(path.join(run, 'timeline.jsonl'), `${events.map((e) => JSON.stringify(e)).join('\n')}\n`);
@@ -118,9 +86,8 @@ describe('render from a canned timeline (no app session)', () => {
   });
 
   after(() => {
-    spawnSync('playwright-cli', ['-s=qa-video-evidence-hud', 'close'], { cwd: os.tmpdir() });
+    for (const session of openSessions(path.basename(run))) spawnSync('playwright-cli', [`-s=${session}`, 'close'], { cwd: os.tmpdir() });
     if (out) fs.rmSync(out, { recursive: true, force: true });
-    release?.();
   });
 
   // protects=render turns a timeline and raw.webm into an mp4 of the promised format; fails_when=render exits non-zero, or the mp4 is not h264 1920x1080 30 fps yuv420p with no audio; no_claim=raw.webm is ffmpeg testsrc and the timeline is canned, standing in for a recorded run; no app session runs
@@ -160,7 +127,29 @@ describe('render from a canned timeline (no app session)', () => {
     assert.deepEqual(summary.requests, [{ step: 1, method: 'GET', path: '/data.json', status: 200, durationMs: 500, startedAtSec: 8.7, finishedAtSec: 9.2 }]);
   });
 
-  // protects=hud-states.json describes what is drawn, the stills land on the video in the right regions, and render cleans up; fails_when=the badge or masked params are missing, the band or panel colors are wrong, hud/ is left behind, or the HUD session stays open; no_claim=raw.webm is ffmpeg testsrc and the timeline is canned
+  // protects=a local app's writes to outside hosts are reported, and its writes to this machine are not; fails_when=a POST, PUT, PATCH or DELETE to an outside host is missing or miscounted, a loopback host or a GET is listed, or a host gets no warning line on stderr; no_claim=an outside host is one that does not resolve, standing in for a real one
+  test('render lists the writes to outside hosts in summary.json and warns once per host', () => {
+    // Arrange
+    const file = path.join(run, 'summary.json');
+
+    // Act
+    const summary = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+    // Assert
+    assert.deepEqual(summary.outsideWrites, [
+      { host: 'bucket.example.invalid', method: 'PUT', count: 2 },
+      { host: 'example.invalid', method: 'POST', count: 1 },
+      { host: 'bucket.example.invalid', method: 'POST', count: 1 },
+      { host: 'example.invalid', method: 'PATCH', count: 1 },
+      { host: 'example.invalid', method: 'DELETE', count: 1 },
+    ]);
+    assert.deepEqual(rendered.stderr.trim().split('\n'), [
+      'warning: the app sent writes to an outside host: bucket.example.invalid (PUT 2, POST 1)',
+      'warning: the app sent writes to an outside host: example.invalid (POST 1, PATCH 1, DELETE 1)',
+    ]);
+  });
+
+  // protects=hud-states.json describes what is drawn, the stills land on the video in the right regions, and render cleans up; fails_when=the badge or masked params are missing, a token of the run folder is in hud-states.json or summary.json, the band or panel colors are wrong, hud/ is left behind, or the HUD session stays open; no_claim=raw.webm is ffmpeg testsrc and the timeline is canned
   test('render draws the HUD over the video, writes hud-states.json and removes hud/', () => {
     // Arrange
     const mp4 = `${run}.mp4`;
@@ -175,10 +164,13 @@ describe('render from a canned timeline (no app session)', () => {
     assert.ok(states.some((s) => s.badge === '早送り: 観察を書いている 3.0 秒'), 'the notes fast-forward carries its badge');
     const finished = states.findLast((s) => s.kind === 'step');
     assert.deepEqual(finished.api.rows, [{ status: '200', method: 'GET', path: '/data.json', duration: '500ms', params: ['token=***', 'id=5'], moreParams: 0 }]);
-    assert.deepEqual(states.at(-1).summary, [{ n: 1, title: 'Load data', result: '問題なし', note: null, videoTime: '00:08.1', api: '1 件' }]);
+    assert.deepEqual(states.at(-1).summary, [{ n: 1, title: 'Load data', result: '問題なし', note: 'GET /x?token=*** gave 200', videoTime: '00:08.1', api: '1 件' }]);
+    // The canned folder holds raw URLs, as one from an older version does; none of them is drawn.
+    assert.equal(states[0].card.goal, 'Render works without /login?token=***');
+    for (const file of ['hud-states.json', 'summary.json']) assert.ok(!fs.readFileSync(path.join(run, file), 'utf8').includes('abc123'), file);
     assertColor(band, '#111827', 'top band at (10, 10)');
     assertColor(panel, '#0b1220', 'side panel at (1900, 1070)');
     assert.equal(fs.existsSync(path.join(run, 'hud')), false);
-    assert.ok(!openSessions().includes('qa-video-evidence-hud'), 'the HUD session is closed');
+    assert.deepEqual(openSessions(path.basename(run)), []);
   });
 });
