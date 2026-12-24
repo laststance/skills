@@ -433,6 +433,29 @@ test('a request still pending at video-stop shows 通信中 and has null status,
   assert.deepEqual(summary.requests, [{ step: 1, method: 'POST', path: '/api/orders', status: null, durationMs: null, startedAtSec: 8.7, finishedAtSec: null }]);
 });
 
+// protects=a step with no API call says so, in the render language, instead of leaving the API block blank; fails_when=either label is missing from the still or its labels, or it stays after a call; no_claim=canned events stand in for recorded ones
+test('a step with no API call shows (まだ通信なし) in ja and (no calls yet) in en until the first call', () => {
+  // Arrange
+  const events = [
+    { t: 0, type: 'video-start', epochMs: 0 },
+    { t: 100, type: 'step', n: 1 },
+    { t: 500, type: 'act-start', text: 'Click Load' },
+    { t: 1000, type: 'request', id: 1, method: 'GET', url: 'http://x/a', resourceType: 'fetch' },
+    { t: 1500, type: 'act-end', exitCode: 0 },
+    { t: 1500, type: 'video-stop' },
+  ];
+  const segments = buildSegments(events);
+
+  // Act
+  const [ja, en] = ['ja', 'en'].map((lang) => buildHudStates({ plan: PLAN, events, segments, lang }).filter((s) => s.step));
+
+  // Assert
+  assert.deepEqual([ja[0].api.rows, ja[0].labels.noCalls, en[0].labels.noCalls], [[], '(まだ通信なし)', '(no calls yet)']);
+  assert.ok(hudHtml(ja[0]).includes('>(まだ通信なし)<'));
+  assert.ok(hudHtml(en[0]).includes('>(no calls yet)<'));
+  assert.ok(!hudHtml(ja.at(-1)).includes('(まだ通信なし)'), 'the line goes away with the first call');
+});
+
 // protects=a failed request reads ERR with its time until failure; fails_when=it shows a status code or 通信中; no_claim=canned events stand in for recorded ones
 test('a failed request shows ERR and its milliseconds until failure', () => {
   // Arrange

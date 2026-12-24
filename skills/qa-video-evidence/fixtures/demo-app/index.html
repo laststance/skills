@@ -64,6 +64,7 @@
       <div class="row"><button id="load">Load data</button><pre id="out"></pre></div>
       <div class="row"><button id="break">Break</button></div>
       <div class="row"><input id="name" placeholder="Your name" /><span id="greeting"></span></div>
+      <div class="row"><button id="log-url">Log a URL</button><button id="send-outside">Send outside</button></div>
     </main>
     <footer></footer>
     <script>
@@ -75,6 +76,12 @@
       });
       document.getElementById('break').addEventListener('click', () => {
         console.error('demo error');
+      });
+      document.getElementById('log-url').addEventListener('click', () => {
+        console.error('GET http://127.0.0.1/x?token=abc123&id=5 failed');
+      });
+      document.getElementById('send-outside').addEventListener('click', () => {
+        fetch('https://example.invalid/collect', { method: 'POST', body: '{}' });
       });
       document.getElementById('name').addEventListener('keydown', (event) => {
         if (event.key === 'Enter') document.getElementById('greeting').textContent = `Hello, ${event.target.value}`;

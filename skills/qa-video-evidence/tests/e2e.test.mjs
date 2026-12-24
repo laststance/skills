@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,46 +11,6 @@ const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(SKILL, 'scripts', 'qa-video-evidence.mjs');
 const APP = path.join(SKILL, 'fixtures', 'demo-app');
 const PLAN = path.join(SKILL, 'fixtures', 'demo-plan.json');
-const LOCK = path.join(os.tmpdir(), 'qa-video-evidence-tests.lock');
-
-/**
- * Hold one lock folder in the OS temp dir while this file uses the
- * playwright-cli session names, which are global. render.test.mjs and
- * e2e.test.mjs both take it, so node --test can run them in parallel.
- */
-async function holdSessionLock() {
-  for (;;) {
-    try {
-      fs.mkdirSync(LOCK);
-      fs.writeFileSync(path.join(LOCK, 'pid'), String(process.pid));
-      return () => fs.rmSync(LOCK, { recursive: true, force: true });
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      // A lock whose owner died is stale; a missing pid file means it is being written.
-      const pid = lockOwner();
-      if (pid > 0 && !isAlive(pid)) fs.rmSync(LOCK, { recursive: true, force: true });
-      await sleep(250);
-    }
-  }
-}
-
-/** The pid in the lock folder, or 0 while it is not written yet. */
-function lockOwner() {
-  try {
-    return Number(fs.readFileSync(path.join(LOCK, 'pid'), 'utf8')) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Run the CLI from the fixture app's folder, as an agent in that project would. */
 function qve(args, env = process.env) {
@@ -64,15 +24,35 @@ function ok(...args) {
   return result.stdout;
 }
 
+/** Run the CLI without blocking, so two runs can overlap. Fails the test with its stderr unless it exits 0. */
+function okAsync(...args) {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [CLI, ...args], { cwd: APP, encoding: 'utf8' }, (error, stdout, stderr) => {
+      if (error) reject(new Error(`${args[0]} exited ${error.code}: ${stdout}${stderr}`));
+      else resolve(stdout);
+    });
+  });
+}
+
 /** Evaluate an expression in the recorded page through `pw` and return its value. */
 function evalInPage(run, expression) {
   return JSON.parse(ok('pw', '--run', run, '--', '--raw', 'eval', expression).trim());
 }
 
-/** Session names `playwright-cli list` reports. */
-function openSessions() {
+/** Page code that notes at each click, which ends the hold, how far the `--mark` box reaches around the clicked element. */
+const WATCH_MARKS = `() => {
+  window.marks = [];
+  addEventListener('click', ({ target }) => {
+    const mark = document.getElementById('__qa_video_evidence_mark')?.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
+    window.marks.push([target.id, mark ? [box.left - mark.left, box.top - mark.top, mark.right - box.right, mark.bottom - box.bottom].map(Math.round) : 'no mark']);
+  }, true);
+}`;
+
+/** Open sessions of the runs whose folder has this name. Other runs on the machine are not ours to judge. */
+function openSessions(folder) {
   const list = spawnSync('playwright-cli', ['list'], { cwd: os.tmpdir(), encoding: 'utf8' });
-  return [...list.stdout.matchAll(/^- ([\w-]+):$/gm)].map((m) => m[1]);
+  return [...list.stdout.matchAll(/^- (.+):$/gm)].map((m) => m[1]).filter((name) => name.includes(`-${folder}-`));
 }
 
 /** The RGB of one pixel of a video at a time, as [r, g, b]. */
@@ -107,14 +87,12 @@ function ffprobe(file) {
 
 // Hooks are scoped to this suite so it also runs safely in one process with the other files (tests/index.js).
 describe('demo app, end to end', () => {
-  let release;
   let server;
   let url;
   let out;
   let run;
 
   before(async () => {
-    release = await holdSessionLock();
     out = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-video-evidence-e2e-'));
     server = spawn(process.execPath, ['server.mjs'], { cwd: APP, env: { ...process.env, PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] });
     url = await new Promise((resolve, reject) => {
@@ -129,14 +107,15 @@ describe('demo app, end to end', () => {
   });
 
   after(() => {
-    for (const session of ['qa-video-evidence', 'qa-video-evidence-hud']) spawnSync('playwright-cli', [`-s=${session}`, 'close'], { cwd: os.tmpdir() });
+    // A test that failed half way leaves its browser open.
+    const plans = fs.readdirSync(out, { recursive: true }).filter((file) => path.basename(file) === 'plan.json');
+    for (const plan of plans) qve(['pw', '--run', path.join(out, path.dirname(plan)), '--', 'close']);
     server?.kill();
     // QA_VIDEO_EVIDENCE_KEEP=1 keeps the run folder for a look at contact-sheet.jpg.
     if (out && !process.env.QA_VIDEO_EVIDENCE_KEEP) fs.rmSync(out, { recursive: true, force: true });
-    release?.();
   });
 
-  // protects=doctor passes on a machine that has every tool; fails_when=doctor exits non-zero or prints a missing item with Node 24, playwright-cli 0.1.22 and ffmpeg with libx264 installed; no_claim=only this machine's tool set
+  // protects=doctor passes on a machine that has every tool, and says which playwright-cli it found; fails_when=doctor exits non-zero, prints a missing item, or leaves out the path of playwright-cli with Node 24, playwright-cli 0.1.22 and ffmpeg with libx264 installed; no_claim=only this machine's tool set
   test('doctor exits 0 when node, playwright-cli, ffmpeg with libx264, ffprobe and page.screencast are present', () => {
     // Arrange
     const args = ['doctor'];
@@ -146,7 +125,7 @@ describe('demo app, end to end', () => {
 
     // Assert
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /^ok: /);
+    assert.match(result.stdout, /^ok: .*playwright-cli \d\S* \(\/.+\/playwright-cli\)/);
   });
 
   // protects=doctor names a missing ffmpeg instead of letting render fail later; fails_when=doctor exits 0 or does not name ffmpeg when ffmpeg is off PATH; no_claim=ffmpeg is hidden by dropping its folder from PATH, not uninstalled
@@ -164,7 +143,19 @@ describe('demo app, end to end', () => {
     assert.match(result.stdout, /^ffmpeg: not on PATH$/m);
   });
 
-  // protects=a bad plan stops open before any browser starts, one line per violation; fails_when=open exits other than 2, prints other than 2 lines, or leaves a qa-video-evidence session; no_claim=none beyond protects
+  // protects=the exit code that decides whether to ask before recording a run that changes data; fails_when=a loopback URL exits 1, or an outside host or a string that is no URL exits 0; no_claim=hosts that resolve to loopback and outside addresses at once
+  test('is-local exits 0 for a loopback URL and 1 for an outside host or a string that is no URL', () => {
+    // Arrange
+    const urls = ['http://127.0.0.1:3000/', 'http://[::1]:3000/', 'http://localhost:3000/', 'https://example.invalid/', 'nonsense'];
+
+    // Act
+    const exits = urls.map((target) => qve(['is-local', target]).status);
+
+    // Assert
+    assert.deepEqual(exits, [0, 0, 0, 1, 1]);
+  });
+
+  // protects=a bad plan stops open before any browser starts, one line per violation; fails_when=open exits other than 2, prints other than 2 lines, or leaves a session named after the plan; no_claim=none beyond protects
   test('open with a 0-step plan and a spaced name exits 2, prints 2 violation lines and starts no session', () => {
     // Arrange
     const plan = path.join(out, 'bad-plan.json');
@@ -177,8 +168,22 @@ describe('demo app, end to end', () => {
     // Assert
     assert.equal(result.status, 2);
     assert.deepEqual(result.stderr.trim().split('\n'), ['name: must match ^[a-z0-9][a-z0-9-]{0,63}$ (got "demo app")', 'steps: must have 1-8 steps (got 0)']);
-    assert.ok(!openSessions().includes('qa-video-evidence'), 'no session started');
+    assert.deepEqual(openSessions('demo app'), []);
     assert.deepEqual(fs.readdirSync(out), ['bad-plan.json']);
+  });
+
+  // protects=an open that fails cleans up its browser, because it never prints the run folder that names it; fails_when=open exits 0 on a page that does not load, or its browser stays open; no_claim=one kind of load failure (a port Chromium refuses)
+  test('open on a URL that does not load exits 1 and leaves no browser open', () => {
+    // Arrange
+    const refused = 'http://127.0.0.1:9/';
+
+    // Act
+    const result = qve(['open', '--plan', PLAN, '--url', refused, '--out', out]);
+
+    // Assert
+    const folder = fs.readdirSync(out).findLast((name) => name.startsWith('demo-'));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.deepEqual(openSessions(folder), []);
   });
 
   // protects=a real QA run of the demo app becomes one verified mp4 whose HUD, timing and summary match what happened; fails_when=any of format, length, fast-forward, step results, API count and masking, console count, app pixels, HUD colors, request-to-frame sync, session cleanup or hud/ cleanup is wrong; no_claim=one local fixture app in headless Chromium on this Mac; the 9 s idle is a sleep in the test, standing in for an agent writing notes
@@ -211,9 +216,9 @@ describe('demo app, end to end', () => {
     ok('check', '--run', run, '1', evalInPage(run, "document.querySelector('#greeting').textContent") === 'Hello, Ada' ? 'pass' : 'fail');
     ok('result', '--run', run, '3', 'ok');
     ok('stop', '--run', run);
-    const sessionsAfterStop = openSessions();
+    const sessionsAfterStop = openSessions(path.basename(run));
     const mp4 = ok('render', '--run', run).trim();
-    const sessionsAfterRender = openSessions();
+    const sessionsAfterRender = openSessions(path.basename(run));
     const verified = qve(['verify', '--run', run]);
 
     // Assert
@@ -256,13 +261,27 @@ describe('demo app, end to end', () => {
       assert.ok(!fs.readFileSync(path.join(run, file), 'utf8').includes('abc123'), `${file} holds the unmasked token`);
     }
     // Sessions closed, hud/ removed, nothing written into the project folder.
-    assert.ok(!sessionsAfterStop.includes('qa-video-evidence'), `after stop: ${sessionsAfterStop}`);
+    assert.deepEqual(sessionsAfterStop, []);
     assert.deepEqual(sessionsAfterRender, []);
     assert.equal(fs.existsSync(path.join(run, 'hud')), false);
     assert.equal(fs.existsSync(path.join(APP, '.playwright-cli')), false);
     // verify accepts the mp4 and leaves the contact sheet.
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.ok(fs.existsSync(path.join(run, 'contact-sheet.jpg')));
+  });
+
+  // protects=the docs name every file and folder a run leaves behind; fails_when=a run folder holds an entry that the run-folder list of SKILL.md or hud-layout.md leaves out; no_claim=does not check that every named entry exists
+  test('the run-folder lists of SKILL.md and hud-layout.md name every entry of the verified run folder', () => {
+    // Arrange
+    assert.ok(run, 'the ja run above produced a run folder');
+    const lists = ['SKILL.md', 'references/hud-layout.md'].map((file) => fs.readFileSync(path.join(SKILL, file), 'utf8').match(/^(?:- )?Run folder .*$/m)[0]);
+
+    // Act
+    const entries = fs.readdirSync(run, { withFileTypes: true }).map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
+    const unnamed = lists.map((list) => entries.filter((name) => !list.includes(`\`${name}\``)));
+
+    // Assert
+    assert.deepEqual(unnamed, [[], []]);
   });
 
   // protects=render --lang en relabels the same run in English; fails_when=any of Checks, Now doing, Operations is missing or any of 確認事項, 今していること, 操作 remains; no_claim=checks hud-states.json labels; the stills are drawn from the same states
@@ -277,5 +296,86 @@ describe('demo app, end to end', () => {
     // Assert
     for (const label of ['Checks', 'Now doing', 'Operations']) assert.ok(json.includes(`"${label}"`), `${label} is missing`);
     for (const label of ['確認事項', '今していること', '操作']) assert.ok(!json.includes(label), `${label} is still there`);
+  });
+
+  // protects=two runs on one machine at the same time each record their own app and both render, with marks on a snapshot ref and a locator expression, the URLs in a console line and a note masked, and the write to an outside host in summary.json; fails_when=a mark is missing or off its target when the command runs, a target that is not found or has no box does not stop act with exit 2, one run closes, records or drains the other's browser, either verify is not 0, a session of either run stays open, the token of the console line or the note is in timeline.jsonl or hud-states.json, or outsideWrites misses the POST; no_claim=two runs from one demo server, started 1 s apart
+  test('two runs started 1 second apart both verify, and neither leaves a session', async () => {
+    // Arrange
+    const marks = [];
+    const record = async () => {
+      const folder = (await okAsync('open', '--plan', PLAN, '--url', url, '--out', out)).trim();
+      await okAsync('pw', '--run', folder, '--', 'eval', WATCH_MARKS);
+      const [, ref] = (await okAsync('pw', '--run', folder, '--', 'snapshot')).match(/button "Load data" \[ref=(\w+)\]/);
+      await okAsync('record', '--run', folder);
+      await okAsync('step', '--run', folder, '1');
+      await okAsync('act', '--run', folder, '--text', 'Click Load', '--mark', 'Load', '--', 'click', ref);
+      // The label repeats the button's text, so the mark must not become a second match.
+      await okAsync('act', '--run', folder, '--text', 'Click Log a URL', '--mark', 'Log a URL', '--', 'click', "getByText('Log a URL')");
+      await assert.rejects(
+        okAsync('act', '--run', folder, '--text', 'Click Missing', '--mark', 'Missing', '--', 'click', "getByRole('button', { name: 'Missing' })"),
+        /act exited 2: .*getByRole\('button', \{ name: 'Missing' \}\)[^]*does not match any elements[^]*snapshot ref[^]*CSS selector[^]*locator expression[^]*without --mark/i,
+      );
+      // The page has a <title> but does not render it, so there is no box to mark.
+      await assert.rejects(okAsync('act', '--run', folder, '--text', 'Click Title', '--mark', 'Title', '--', 'click', 'title'), /act exited 2: mark not drawn on title/);
+      marks.push(JSON.parse(await okAsync('pw', '--run', folder, '--', '--raw', 'eval', 'window.marks')));
+      await okAsync('act', '--run', folder, '--text', 'Click Send outside', '--', 'click', '#send-outside');
+      await okAsync('result', '--run', folder, '1', 'ok', '--note', 'GET /x?token=abc123 gave 200');
+      await okAsync('stop', '--run', folder);
+      await okAsync('render', '--run', folder);
+      await okAsync('verify', '--run', folder);
+      return folder;
+    };
+
+    // Act
+    const folders = await Promise.all([record(), sleep(1000).then(record)]);
+
+    // Assert
+    const summaries = folders.map((folder) => JSON.parse(fs.readFileSync(path.join(folder, 'summary.json'), 'utf8')));
+    assert.deepEqual(summaries.map((s) => s.requests.map((r) => r.path)), [['/data.json', '/collect'], ['/data.json', '/collect']]);
+    assert.deepEqual(summaries.map((s) => s.outsideWrites), Array(2).fill([{ host: 'example.invalid', method: 'POST', count: 1 }]));
+    // Each mark was in the page, 4 px around its target, when the command ran.
+    assert.deepEqual(marks, Array(2).fill([['load', [4, 4, 4, 4]], ['log-url', [4, 4, 4, 4]]]));
+    for (const folder of folders) {
+      const events = fs.readFileSync(path.join(folder, 'timeline.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+      const starts = events.filter((e) => e.type === 'act-start');
+      // The two acts whose mark could not be drawn left no event, and the 1200 ms hold plays at real speed.
+      assert.deepEqual(starts.map((e) => e.text), ['Click Load', 'Click Log a URL', 'Click Send outside']);
+      assert.ok(events.find((e) => e.type === 'request').t - starts[0].t >= 1200, 'the hold is inside the act');
+    }
+    // The URLs inside the console line and the note are masked in both files that hold them.
+    for (const file of folders.flatMap((folder) => [path.join(folder, 'timeline.jsonl'), path.join(folder, 'hud-states.json')])) {
+      const text = fs.readFileSync(file, 'utf8');
+      assert.ok(text.includes('GET http://127.0.0.1/x?token=***&id=5 failed'), `${file} holds no masked console line`);
+      assert.ok(text.includes('GET /x?token=*** gave 200'), `${file} holds no masked note`);
+      assert.ok(!text.includes('abc123'), `${file} holds the unmasked token`);
+    }
+    assert.deepEqual(folders.map((folder) => openSessions(path.basename(folder))), [[], []]);
+  });
+
+  // protects=opens in the same second get their own folder and browser, also when two folders under different --out folders have one name, a token in the plan stays out of the run folder, and a run given up before stop can be found and closed the way SKILL.md says; fails_when=the run's plan.json holds the token, two opens print one folder, two folders of one name share a browser, a folder name breaks <name>-<YYYYMMDD-HHMMSS>, pw -- list misses the open browser, or pw -- close leaves it open; no_claim=none beyond protects
+  test('opens in the same second get separate runs, and pw list and pw close find and close an abandoned one', async () => {
+    // Arrange: start early in a second, so every open reads the same stamp.
+    const elsewhere = path.join(out, 'elsewhere');
+    const plan = path.join(out, 'plan-with-url.json');
+    fs.writeFileSync(plan, JSON.stringify({ ...JSON.parse(fs.readFileSync(PLAN, 'utf8')), goal: 'Open /login?token=abc123&tab=2' }));
+    await sleep(1000 - (Date.now() % 1000));
+    const args = ['open', '--plan', plan, '--url', url, '--out'];
+
+    // Act
+    const folders = (await Promise.all([okAsync(...args, out), okAsync(...args, out), okAsync(...args, elsewhere)])).map((text) => text.trim());
+    const sameName = openSessions(path.basename(folders[2]));
+    const listed = folders.map((folder) => ok('pw', '--run', folder, '--', 'list'));
+    // The temp folder is a symlink on macOS: `/var/…` and `/private/var/…` must name one session.
+    for (const folder of folders) ok('pw', '--run', fs.realpathSync.native(folder), '--', 'close');
+
+    // Assert
+    assert.notEqual(folders[0], folders[1]);
+    assert.equal(new Set(sameName).size, 2, `the run in ${out} and the one in ${elsewhere}: ${sameName}`);
+    for (const [k, folder] of folders.entries()) {
+      assert.match(path.basename(folder), /^demo-\d{8}-\d{6}$/);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(folder, 'plan.json'), 'utf8')).goal, 'Open /login?token=***&tab=2');
+      assert.ok(listed[k].includes(`- qa-video-evidence-${path.basename(folder)}-`), listed[k]);
+      assert.deepEqual(openSessions(path.basename(folder)), []);
+    }
   });
 });

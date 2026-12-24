@@ -31,6 +31,8 @@ export const INTRO_SEC = TITLE_SEC + STEPS_SEC;
 const FAST_FORWARD_FROM_SEC = 1.0;
 /** Resource types that show in the API panel and count as API calls. */
 const API_TYPES = new Set(['fetch', 'xhr']);
+/** Methods that change data on the host that receives them. */
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const MAX_CONSOLE_LINES = 6;
 const MAX_CONSOLE_CHARS = 120;
 const MAX_PATH_CHARS = 34;
@@ -473,7 +475,7 @@ function operationsByVisit(events) {
 /** The step stills of the retimed recording: one per change of HUD state or clock second. */
 function recordingStates({ plan, events, framed, labels }) {
   const opsByVisit = operationsByVisit(events);
-  const stepLabels = pick(labels, ['checks', 'doing', 'operations', 'api', 'console', 'none', 'earlier', 'more']);
+  const stepLabels = pick(labels, ['checks', 'doing', 'operations', 'api', 'console', 'none', 'noCalls', 'earlier', 'more']);
   const frames = framed.at(-1)?.endFrame ?? 0;
   const states = [];
   let model = EMPTY_MODEL;
@@ -565,6 +567,27 @@ export function buildHudStates({ plan, events, segments, lang }) {
 }
 
 /**
+ * Count the writes each host received, whatever sent them: `fetch`, a form
+ * post or `navigator.sendBeacon`, which the API panel does not show.
+ *
+ * `render` calls it, drops the hosts that are this machine, and hands the
+ * rest to {@link buildSummary}.
+ *
+ * @param events - Output of {@link parseTimeline}.
+ * @returns One `{ host, method, count }` per host and method, in first-seen order.
+ */
+export function countWrites(events) {
+  const writes = new Map();
+  for (const e of events) {
+    if (e.type !== 'request' || !WRITE_METHODS.has(e.method)) continue;
+    const host = new URL(e.url).hostname;
+    const key = `${e.method} ${host}`;
+    writes.set(key, { host, method: e.method, count: (writes.get(key)?.count ?? 0) + 1 });
+  }
+  return [...writes.values()];
+}
+
+/**
  * Build `summary.json` for a rendered run.
  *
  * `render` writes it beside the mp4; `verify` and the skill's report read it.
@@ -575,9 +598,10 @@ export function buildHudStates({ plan, events, segments, lang }) {
  * @param input.events - Output of {@link parseTimeline}.
  * @param input.segments - Output of {@link buildSegments}.
  * @param input.mp4 - Absolute path of the rendered video.
+ * @param input.outsideWrites - The entries of {@link countWrites} whose host is not this machine.
  * @returns The summary object, schema as in `references/hud-layout.md`.
  */
-export function buildSummary({ plan, events, segments, mp4 }) {
+export function buildSummary({ plan, events, segments, mp4, outsideWrites }) {
   const { startMs, stopMs } = recordingBounds(events);
   return {
     mp4,
@@ -594,6 +618,7 @@ export function buildSummary({ plan, events, segments, mp4 }) {
       startedAtSec: round3(toOutputSec(segments, request.t)),
       finishedAtSec: response ? round3(toOutputSec(segments, response.t)) : null,
     })),
+    outsideWrites,
     fastForward: segments
       .filter((s) => s.reason)
       .map((s) => ({
