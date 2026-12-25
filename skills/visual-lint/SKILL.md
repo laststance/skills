@@ -58,7 +58,7 @@ judgment** can do. v1 uses VLM judgment.
 | Skill | Question it answers |
 |-------|---------------------|
 | Functional QA | Does it *function*? (clicks work, IPC fires, state persists) |
-| `/design-review` | Is it *aesthetically good*? (hierarchy, polish, AI-slop) — and it *fixes* |
+| Design review | Is it *aesthetically good*? (hierarchy, polish, AI-slop) |
 | **`/visual-lint`** | **Is the *render broken*?** (wrap, overflow, overlap, misalign) — read-only |
 
 ## Scope and non-goals
@@ -71,7 +71,7 @@ context menu, drag, scroll).
 
 **Out of scope:**
 - **Fixing.** This skill is read-only (see contract below). It reports.
-- **Aesthetic scoring / "is it beautiful".** That's `/design-review`.
+- **Aesthetic scoring / "is it beautiful".** That's a design review; ask for one separately.
 - **Functional testing / "does it work".** Use browser automation or manual QA separately.
 - **Sub-10px geometric precision** (exact spacing rhythm, 1–3px offsets). VLMs are
   weak at this — it is explicitly deferred to **Hybrid v2** (a deterministic

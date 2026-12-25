@@ -51,7 +51,7 @@ measurement like an exact pixel offset (rule 6).
 The card also repeats the word "Health" three times ("Symlink Health" title, "HEALTH"
 label, "Healthy" status). That copy **renders correctly** — nothing is clipped,
 overlapped, or misaligned — so it is **not** a visual-lint defect. Redundant labeling is
-a content / polish / AI-slop concern that belongs to `/design-review`, per this skill's
+a content / polish / AI-slop concern that belongs to a design review, per this skill's
 scope boundary ("is the render broken?" vs "is it pretty?"). The rubric must **not** grow
 a content-redundancy category to satisfy this fixture; this fixture anchors clipping only.
 

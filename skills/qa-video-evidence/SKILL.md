@@ -2,7 +2,7 @@
 name: qa-video-evidence
 description: |
   Records a QA evidence video of a web app. The real browser session plays beside a HUD that names the step, its checks, the operation in progress, each API call with its real duration, and console errors.
-  Use when: the user wants a video that shows a branch or PR doing what was intended, or a QA run (`/qa`, `/qa-only`, a manual check) should leave video evidence.
+  Use when: the user wants a video that shows a branch or PR doing what was intended, or a browser QA run should leave video evidence.
   Keywords: QA video, evidence video, walkthrough recording, 動作確認の動画, QA 動画, 証跡動画.
 argument-hint: "[pr-number | branch | \"what to verify\"] [--url <start-url>] [--out <dir>] [--lang ja|en]"
 ---
@@ -72,7 +72,7 @@ Run `node "$QVE" doctor`. On exit 1, report the lines it printed and stop.
 | Branch, or nothing | The diff against the base branch |
 | Free text | As given |
 
-What the caller, such as `/qa`, asks to verify wins over all three: a test plan, or its main flows and findings. A plan holds at most 8 steps. When there is more, take the findings first, most severe first, then the main flows.
+What the caller asks to verify wins over all three: a test plan, or the main flows and findings of a QA run. A plan holds at most 8 steps. When there is more, take the findings first, most severe first, then the main flows.
 
 ### 3. Find the start URL
 
@@ -144,9 +144,9 @@ Report the mp4 path, each step's result, and which outside hosts the app sent wr
 
 In the video, `timeline.jsonl`, `hud-states.json` and `summary.json`, every URL is masked, also one inside console text, a note or the plan: a query value shows only when it is plain, such as a word, number or date, and a long id in the path keeps only its first 4 characters. A secret outside a URL is not masked: watch the video before you share it. `playwright-cli` writes its own page snapshots and console log to `.playwright-cli/`, and those are not masked: leave that folder out when you share a run folder. Request headers and bodies are never captured. Personal data on the page itself is not blurred.
 
-## gstack `/qa` and `/qa-only`
+## Make every browser QA leave a video
 
-[references/gstack-qa-override.md](references/gstack-qa-override.md) holds a `CLAUDE.md` bullet that makes both leave a video beside their report, and says when in each run to record.
+[references/browser-qa-rule.md](references/browser-qa-rule.md) holds a `CLAUDE.md` bullet that makes the agent record a video whenever it QAs an app in a browser, and says when in the run to record.
 
 ## Out of scope
 
