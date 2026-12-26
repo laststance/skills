@@ -20,7 +20,7 @@ The last two are added by the system. Without this menu, copy and paste shortcut
 
 **Format** *(only for styled text)*: Font, Text
 
-**View:** *Show/Hide Tab Bar*, *Show All Tabs* (⇧⌘\) | *Show/Hide Toolbar* (⌥⌘T), *Customize Toolbar…* | *Show/Hide Sidebar* (⌃⌘S) | *Zoom In, Zoom Out, Actual Size* | Enter/Exit Full Screen
+**View:** *Show/Hide Tab Bar*, *Show All Tabs* (⇧⌘ and the backslash key) | *Show/Hide Toolbar* (⌥⌘T), *Customize Toolbar…* | *Show/Hide Sidebar* (⌃⌘S) | *Zoom In, Zoom Out, Actual Size* | Enter/Exit Full Screen
 
 Titles change with the state: "Hide Sidebar" while it is visible. The HIG lists ⌃⌘F for full screen, but the menu may show 🌐F; keep what the system sets. SwiftUI puts no separator between the sidebar item and full screen, which is fine.
 

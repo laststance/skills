@@ -86,7 +86,7 @@ NavigationSplitView {
 } detail: {
     DetailView(item: selected)
 }
-.navigationTitle(selected?.name ?? "All Items")   // the content, not the app
+.navigationTitle(selected?.name ?? String(localized: "All Items"))   // the content, not the app
 .toolbar(id: "main") {
     ToolbarItem(id: "add", placement: .primaryAction) {
         Button("Add Item", systemImage: "plus") { library.add() }
@@ -167,6 +167,7 @@ Write your own About window only if it needs more than that. Use `CommandGroup(r
 ## App delegate (both life cycles)
 
 ```swift
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
@@ -176,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Optional Dock menu. The system adds the window list, Hide and Quit.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "New Item", action: #selector(newItem(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "New Item"), action: #selector(newItem(_:)), keyEquivalent: "").target = self
         return menu
     }
 

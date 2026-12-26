@@ -79,7 +79,7 @@ Set these in build settings or `Info.plist`:
 - `CFBundleDocumentTypes` if the app opens files, and a usage description for every protected resource it uses
 - App Sandbox: required for the Mac App Store, and Xcode's default for new apps. Turning it on in an existing app can break file and network access, so ask first and test the features afterwards.
 - Hardened Runtime and notarization for distribution outside the App Store
-- Every language the app supports, inside the built app. The system shows its standard menu items only in languages it finds there. Adding `ja` to the project's languages is not enough: with nothing translated, no `ja.lproj` is built and every menu stays English. Add a `Localizable.xcstrings` with Japanese text, which also translates your own menus, or at least list `en` and `ja` in `CFBundleLocalizations`.
+- Every language the app supports, inside the built app. The system shows its standard menu items only in languages it finds there. Adding `ja` to the project's languages is not enough: with nothing translated, no `ja.lproj` is built and every menu stays English. Add a `Localizable.xcstrings` with Japanese text, which also translates your own SwiftUI menus, or at least list `en` and `ja` in `CFBundleLocalizations`. Text passed to AppKit or through a variable, such as Dock menu items and computed window titles, is translated only if written as `String(localized: "…")`.
 
 ## 4. Offer what fits this app
 
