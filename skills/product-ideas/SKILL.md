@@ -1,7 +1,7 @@
 ---
 name: product-ideas
 description: |
-  Propose about 20 feature ideas for a product, each with a screen design, a user flow and a one-screen HTML mock. The owner sorts them into liked, disliked and partly liked, and the liked ideas and parts are combined into roadmap items.
+  Propose about 20 feature ideas for a product, each with a screen design, a user flow and a clickable three-screen mock. The owner sorts them like cards into liked, disliked and partly liked, and the liked ideas and parts are combined into roadmap items.
   Use when: someone asks what to build next, wants many product or feature ideas to choose from, or needs candidates for a roadmap. The product can be their own project or a known app such as X, Notion or TikTok.
   Use another skill when: an existing app needs a review of its current journeys and at most three ranked fixes (ux-opportunities), or the feature is already decided and its UI options need comparing (product-inspiration).
   Keywords: feature ideas, product ideas, roadmap, brainstorm, 機能案, プロダクト案, アイデア出し, ロードマップ, 次に何を作る.
@@ -60,6 +60,7 @@ If fewer than 20 survive, deliver fewer and say why.
 **Write each idea** so that the owner can judge it in under a minute:
 
 - Title: what the user can now do.
+- Pitch: one or two sentences on what the feature does and why the user would want it. This is the first thing the owner reads.
 - Problem: who has it, and when. Mark it as sourced, with a link, or as a guess. If more than half of the problems are guesses, look for more user feedback before drawing.
 - Screen: what is on it, where it sits in the product, and what draws the eye first.
 - Flow: three to six steps, from where the user already is to the result.
@@ -69,13 +70,13 @@ If fewer than 20 survive, deliver fewer and say why.
 - First version: the smallest release that still solves the problem, in one line.
 - Works with: the numbers of ideas that would be stronger together with this one, if any.
 
-**Draw one mock screen per idea.** Show the moment when the idea pays off, with realistic content in the owner's language and the product's own terms. Keep it static and simple, at phone or desktop width depending on where the feature lives. It should look like it belongs in the product. Do not copy logos or present the mock as a real screen.
+**Give each idea a three-screen mock.** Show where the user starts, the main action, and the moment when the idea pays off. The owner presses through them on the sorting page. Describe the screens with the mock parts in the handoff reference instead of writing HTML. Use realistic content in the owner's language and the product's own terms, the phone or desktop layout depending on where the feature lives, and the product's main colour. Do not copy logos or present the mock as a real screen.
 
-Before showing the set, read the 20 titles and problems in a row and replace any near-duplicates. Then name the five weakest ideas with one reason each and improve or replace those you can. Do this once, and do not score the ideas. Render the mocks if a browser is available, and fix overflowing or unreadable text.
+Before showing the set, read the 20 titles and problems in a row and replace any near-duplicates. Then name the five weakest ideas with one reason each and improve or replace those you can. Do this once, and do not score the ideas. If a browser is available, open the sorting page from step 4, look at the mocks, and fix overflowing or unreadable text.
 
 ## 4. Let the owner sort
 
-Build the sorting page from the ideas file, following the handoff reference, and give the owner its path. They mark each idea as liked, disliked or partly liked, with an optional note, then paste the copied result into the chat. If the sorting page is not available, use the fallback in the handoff reference.
+Build the sorting page with `scripts/triage.py`, following the handoff reference, and open it for the owner or give them its path. It shows one idea at a time. They swipe or press to like, dislike or partly like it, mark single parts, and add a note. At the end they copy the result and paste it into the chat. If they would rather answer in the chat, or cannot open the page, use the fallback in the handoff reference.
 
 Wait for the result. Do not sort on the owner's behalf or say which ideas you find weak before they have sorted. An idea without a mark is undecided, which is different from disliked.
 
@@ -92,7 +93,7 @@ Build one to three product directions from the liked ideas and liked parts. Star
 
 Leave out disliked ideas and parts. If a direction needs something undecided or new, label it.
 
-Now make the liked ideas interactive. The owner should be able to go through the main flow by clicking, with sample data. One mock can cover several ideas that share a flow. If more than six separate mocks would be needed, ask which to build first.
+Now build fuller mocks of the liked ideas as HTML pages. The sorting mocks only step forward. Here the owner should be able to use the controls of the main flow, with sample data. One mock can cover several ideas that share a flow. If more than six separate mocks would be needed, ask which to build first.
 
 Recommend one direction and ask the owner to choose, change or mix them. If little was liked, offer another round instead. In a new round, use the notes from this one, and do not repeat a disliked idea unless you say what changed. This holds even if the answer in step 1 was No, because it is the same run.
 
