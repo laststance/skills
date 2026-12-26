@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-34-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-35-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -39,6 +39,7 @@ npx skills add laststance/skills --skill generating-codebase-wiki
 npx skills add laststance/skills --skill learn-html
 npx skills add laststance/skills --skill locate-ui-from-code
 npx skills add laststance/skills --skill mac-security-sweep
+npx skills add laststance/skills --skill macos-app-shell
 npx skills add laststance/skills --skill multi-provider-search
 npx skills add laststance/skills --skill pr-tour
 npx skills add laststance/skills --skill product-ideas
@@ -79,6 +80,7 @@ npx skills add laststance/skills --skill visual-lint
 | [learn-html](skills/learn-html/) | Answers a general "how does X work?" question as one self-contained interactive HTML explainer (background → intuition → mechanics → quiz). Every factual claim must be sourced — docs lookup, a live measurement, or a repo grep — and anything unverified is flagged inline rather than smoothed into confident prose. Output language follows the question's language. | [Context7 MCP](https://github.com/upstash/context7) (recommended) |
 | [locate-ui-from-code](skills/locate-ui-from-code/) | Code → screen: locate UI with on-screen highlight overlay (ring + file badge), reach logic branches (`debugger`, `if`, `useEffect`, handlers) by executing the user operations that trigger them, and capture DOM dump + highlighted screenshots. Agent runs the reach recipe itself and leaves the browser open for DevTools. Tool-agnostic — `cursor-ide-browser` MCP (Cursor), `playwright-cli` (Codex/Claude Code), chrome-devtools MCP when available. | `playwright-cli` (Codex/Claude Code), cursor-ide-browser MCP (Cursor), chrome-devtools MCP (recommended) |
 | [mac-security-sweep](skills/mac-security-sweep/) | Checks public CVEs and security advisories from the last 7 days (or a specified CVE/software) against this Mac, read-only. Proposes exact update commands for vulnerable installed versions or confirms no threats were detected. | macOS **(required)** |
+| [macos-app-shell](skills/macos-app-shell/) | Gives a native macOS app the standard parts of a proper Mac app, following Apple's current guidelines: menu bar, About and Settings windows, app icon, window behavior, Liquid Glass, metadata, and optional widgets, Control Center controls and menu bar extras. Leaves the app's features and own design alone. | macOS and [Xcode](https://developer.apple.com/xcode/) 27 (recommended) |
 | [multi-provider-search](skills/multi-provider-search/) | Searches with five providers at once (built-in web search, Tavily, Firecrawl, Context7, Exa), one subagent per provider, then merges the findings into one cited answer that shows which provider found what. A missing provider is reported, never replaced by another. | [Tavily CLI](https://github.com/tavily-ai/cli) or MCP (recommended), [Firecrawl CLI](https://github.com/firecrawl/cli) or MCP (recommended), [Context7](https://github.com/upstash/context7) (recommended), [Exa MCP](https://github.com/exa-labs/exa-mcp-server) (recommended) |
 | [pr-tour](skills/pr-tour/) | Live onboarding tour of newly implemented code. Runs the target app in a debug session — the vscode-debug-mcp bridge and playwright-cli attach to the same Chrome — pauses at curated breakpoints inside the new code while driving the real UI, narrates each stop in chat mapping UI moments to exact file:line, and writes a replayable tour artifact (before/after screenshots + deep-trace-extension replay table). | `playwright-cli` **(required)**, [Debug MCP Bridge](https://github.com/laststance/vscode-debug-mcp) **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [product-ideas](skills/product-ideas/) | Propose about 20 feature ideas for a product, each with a screen design, a user flow and a clickable three-screen mock. Sort them like cards into liked, disliked and partly liked, then combine what was liked into roadmap items. Asks each time whether to use your past preferences. | [Python 3](https://www.python.org/) (recommended), web search (recommended) |
@@ -121,6 +123,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /locate-ui-from-code FolderHeader     # Locate render target with screenshot + DOM dump
 /locate-ui-from-code src/Foo.tsx:139  # Locate UI + reach debugger/effect/handler at pinned line
 /mac-security-sweep                 # Check last 7 days of CVEs against this Mac (read-only)
+/macos-app-shell ~/dev/MyApp        # Add the standard Mac menus, About, Settings and icon to an app
 /multi-provider-search what changed in React 19  # One subagent per search provider, one merged answer
 /pr-tour                             # Live debug-session tour of newly written code
 /product-ideas Notion               # Sort about 20 feature ideas and turn the liked ones into a roadmap
