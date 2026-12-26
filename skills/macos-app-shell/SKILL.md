@@ -35,7 +35,7 @@ An app started with `swift run` has no bundle, so it has no icon, About details 
 
 | Part | It is right when |
 |---|---|
-| **App menu** | About, Settings…, Services, Hide, Hide Others, Show All, Quit, in that order. About is alone in its group. The app name is short, 16 characters or fewer. |
+| **App menu** | About, Settings…, Services, Hide, Hide Others, Show All, Quit, in that order. About is alone in its group. The app name is short: `CFBundleName` holds up to 15 characters. |
 | **About window** | Shows the icon, name, version with build number, and copyright. Use the system's standard window; it reads all of this from the app bundle. |
 | **Settings window** | Opens with Command-Comma from the app menu, not from a toolbar button. Panes switch in a toolbar, the title is the current pane's name, minimize and zoom are dimmed, and it reopens on the last pane. Skip the window and its menu item if there is nothing to set. Do not invent settings, and do not repeat system-wide ones such as appearance. |
 | **Menu bar** | File, Edit, Format, View, the app's own menus, Window, Help, in that order. Drop File and Format if they do not apply. Keep View and Window even in a one-window app. |

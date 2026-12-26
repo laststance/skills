@@ -1,6 +1,6 @@
 # Code for the shell
 
-APIs and versions were checked against the macOS 27.3 SDK. Replace `Example` with the app's name. Guard anything newer than the app's deployment target with `if #available`.
+API names and versions were checked against the macOS 27.3 SDK. The samples have not been compiled as a whole, so build after each part and fix what the compiler reports. Replace `Example` with the app's name. Guard anything newer than the app's deployment target with `if #available`.
 
 ## SwiftUI
 
@@ -276,4 +276,4 @@ struct StartTimerIntent: AppIntent {
 }
 ```
 
-Register the URL scheme (`CFBundleURLTypes`) and handle it with `.onOpenURL`. When the app's data changes, call `WidgetCenter.shared.reloadAllTimelines()` and `ControlCenter.shared.reloadAllControls()`.
+Register the URL scheme (`CFBundleURLTypes`) and handle it with `.onOpenURL`. When the app's data changes, call `WidgetCenter.shared.reloadAllTimelines()` and `ControlCenter.shared.reloadAllControls()` (macOS 26).
