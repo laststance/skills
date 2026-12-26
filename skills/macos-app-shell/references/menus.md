@@ -2,7 +2,7 @@
 
 Source: HIG "The menu bar", "Menus" and "Keyboards", compared with TextEdit, Preview, Notes and Xcode 27.3 on macOS 27.3. `|` marks a separator. Items in *italics* are conditional.
 
-SwiftUI and the system add most of these. Check what is already there before you add anything, or items will appear twice.
+SwiftUI and the system add most of these. Check what is already there before you add anything, or items will appear twice. Items the system also adds, so do not add them or report them as errors: Quit and Keep Windows, Close All, AutoFill, Minimize All, Zoom All, Arrange in Front, Remove Window from Set.
 
 ## Order
 
@@ -20,9 +20,9 @@ The last two are added by the system. Without this menu, copy and paste shortcut
 
 **Format** *(only for styled text)*: Font, Text
 
-**View:** *Show/Hide Tab Bar*, *Show All Tabs* | *Show/Hide Toolbar* (⌥⌘T), *Customize Toolbar…* | *Show/Hide Sidebar* | *Zoom In, Zoom Out, Actual Size* | Enter/Exit Full Screen (⌃⌘F)
+**View:** *Show/Hide Tab Bar*, *Show All Tabs* (⇧⌘\) | *Show/Hide Toolbar* (⌥⌘T), *Customize Toolbar…* | *Show/Hide Sidebar* (⌃⌘S) | *Zoom In, Zoom Out, Actual Size* | Enter/Exit Full Screen
 
-Titles change with the state: "Hide Sidebar" while it is visible.
+Titles change with the state: "Hide Sidebar" while it is visible. The HIG lists ⌃⌘F for full screen, but the menu may show 🌐F; keep what the system sets. SwiftUI puts no separator between the sidebar item and full screen, which is fine.
 
 **App-specific menus:** between View and Window, from general to specific. Mail has Mailbox, then Message.
 

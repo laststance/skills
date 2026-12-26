@@ -79,7 +79,7 @@ Set these in build settings or `Info.plist`:
 - `CFBundleDocumentTypes` if the app opens files, and a usage description for every protected resource it uses
 - App Sandbox: required for the Mac App Store, and Xcode's default for new apps. Turning it on in an existing app can break file and network access, so ask first and test the features afterwards.
 - Hardened Runtime and notarization for distribution outside the App Store
-- Every language the app supports. The system translates its standard menu items only into languages the app declares, so a Japanese app needs `ja` in the project.
+- Every language the app supports, inside the built app. The system shows its standard menu items only in languages it finds there. Adding `ja` to the project's languages is not enough: with nothing translated, no `ja.lproj` is built and every menu stays English. Add a `Localizable.xcstrings` with Japanese text, which also translates your own menus, or at least list `en` and `ja` in `CFBundleLocalizations`.
 
 ## 4. Offer what fits this app
 
@@ -100,7 +100,7 @@ Do not build a Live Activity for a Mac-only app. The Mac menu bar only mirrors t
 
 Build, launch and look. A successful build does not show that a menu or window is right.
 
-1. Read every menu against [references/menus.md](references/menus.md). Try Command-Comma, Command-W, Command-M, Command-H, Command-Q and Control-Command-F.
+1. Read every menu against [references/menus.md](references/menus.md), and again in each other language: `open -n App.app --args -AppleLanguages '(ja)'`. Open the menus themselves. Read through the accessibility API, the Show/Hide Sidebar and Show/Hide Toolbar titles can be out of date. Try Command-Comma, Command-W, Command-M, Command-H, Command-Q and full screen.
 2. Open the About window and each Settings pane.
 3. Close the last window and click the Dock icon. Quit and relaunch, and check that the window comes back.
 4. Look at the app in light and dark, at its smallest window size, in full screen, with Reduce Transparency and Increase Contrast on, and with an accent color other than Multicolor. These are the user's own system settings: ask before you change them, and put them back.

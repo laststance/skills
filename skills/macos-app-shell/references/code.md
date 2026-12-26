@@ -1,6 +1,6 @@
 # Code for the shell
 
-API names and versions were checked against the macOS 27.3 SDK. The samples have not been compiled as a whole, so build after each part and fix what the compiler reports. Replace `Example` with the app's name. Guard anything newer than the app's deployment target with `if #available`.
+API names and versions were checked against the macOS 27.3 SDK. The SwiftUI and widget samples were built into a small test app with Xcode 27.3, and the AppKit names were type-checked. Replace `Example` with the app's name, and the lowercase `example` in URLs. Guard anything newer than the app's deployment target with `if #available`.
 
 ## SwiftUI
 
@@ -12,10 +12,11 @@ import SwiftUI
 @main
 struct ExampleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var library = Library.shared
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(library: library)
                 .frame(minWidth: 480, minHeight: 320)
         }
         .defaultSize(width: 900, height: 600)
@@ -40,50 +41,61 @@ struct ExampleApp: App {
 
 Use `CommandGroup(replacing: .newItem)` for "New Note", `CommandGroup(after: .sidebar)` for more View items, and an empty `CommandGroup(replacing:)` to remove a group that does not apply.
 
+`Library` in these samples stands for the app's own model. Menus, the Dock menu and the menu bar extra live outside the window, so they need a model they can reach:
+
+```swift
+@MainActor @Observable
+final class Library {
+    static let shared = Library()
+    var items: [Item] = []
+    func add() { items.append(Item(name: "New Item")) }
+}
+```
+
 ### Commands that act on the front window
 
-A menu is outside the window, so publish the action from the window. The item dims by itself when no window offers it.
+Publish the window's model, and the item dims by itself when no window offers it. Publish an observable object, not a closure: a closure in `@Entry` compiles with a warning and can cause needless updates.
 
 ```swift
 extension FocusedValues {
-    @Entry var addItem: (() -> Void)?
+    @Entry var library: Library?
 }
 
 struct ItemCommands: Commands {
-    @FocusedValue(\.addItem) private var addItem
+    @FocusedValue(\.library) private var library
 
     var body: some Commands {
         CommandMenu("Item") {
-            Button("Add Item") { addItem?() }
+            Button("Add Item") { library?.add() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
-                .disabled(addItem == nil)
+                .disabled(library == nil)
         }
     }
 }
 
 // In the window's content:
-// .focusedSceneValue(\.addItem) { add() }
+// .focusedSceneValue(\.library, library)
 ```
 
 ### Sidebar and toolbar
 
 ```swift
 NavigationSplitView {
-    List(items, selection: $selection) { Text($0.name) }
+    List(library.items, selection: $selection) { Text($0.name) }
         .navigationSplitViewColumnWidth(min: 180, ideal: 220)
 } detail: {
     DetailView(item: selected)
 }
 .navigationTitle(selected?.name ?? "All Items")   // the content, not the app
-.toolbar {
-    ToolbarItem(placement: .primaryAction) {
-        Button("Add Item", systemImage: "plus") { add() }
+.toolbar(id: "main") {
+    ToolbarItem(id: "add", placement: .primaryAction) {
+        Button("Add Item", systemImage: "plus") { library.add() }
             .help("Add an item to the list")
     }
 }
 ```
 
-`ToolbarSpacer(.fixed)` separates groups (macOS 26). `.visibilityPriority(_:)` keeps an item out of the overflow menu (macOS 26.1).
+The `id` values make the toolbar customizable. Without them, Customize Toolbar… stays dimmed. `ToolbarSpacer(.fixed)` separates groups (macOS 26). `.visibilityPriority(_:)` keeps an item out of the overflow menu (macOS 26.1).
 
 ### Settings
 
@@ -105,6 +117,7 @@ struct GeneralSettings: View {
     var body: some View {
         Form { Toggle("Show item count", isOn: $showCount) }
             .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)   // without this a short pane is mostly empty
     }
 }
 ```
@@ -124,7 +137,7 @@ Button { open(folder) } label: { Label(folder.name, systemImage: "folder") }
 @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
 
 MenuBarExtra("Example", systemImage: "checklist", isInserted: $showMenuBarExtra) {
-    Button("Add Item") { }
+    Button("Add Item") { library.add() }
     Divider()
     Button("Quit Example") { NSApp.terminate(nil) }
 }
@@ -167,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    @objc private func newItem(_ sender: Any?) { }
+    @objc private func newItem(_ sender: Any?) { Library.shared.add() }
 }
 ```
 
@@ -183,7 +196,7 @@ Keep the main menu that Xcode's template puts in `Main.storyboard` and delete on
 | Close / Minimize / Zoom | `performClose:` / `performMiniaturize:` / `performZoom:` | |
 | Bring All to Front | `arrangeInFront:` | |
 | Full screen / Sidebar / Toolbar | `toggleFullScreen:` / `toggleSidebar:` / `toggleToolbarShown:` | titles switch by themselves |
-| Undo, Cut, Copy, Paste, Select All | `undo:`, `cut:`, `copy:`, `paste:`, `selectAll:` | standard actions also get the system's icons |
+| Undo, Cut, Copy, Paste, Select All | `undo:`, `cut:`, `copy:`, `paste:`, `selectAll:` | standard actions also get the system's icons. Write undo and redo as `Selector(("undo:"))` and `Selector(("redo:"))`; `#selector` does not find them |
 | Help | `showHelp:` | needs a Help Book |
 | Settings | your own method | open one shared window controller |
 
