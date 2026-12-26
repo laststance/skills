@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-33-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-34-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -41,6 +41,7 @@ npx skills add laststance/skills --skill locate-ui-from-code
 npx skills add laststance/skills --skill mac-security-sweep
 npx skills add laststance/skills --skill multi-provider-search
 npx skills add laststance/skills --skill pr-tour
+npx skills add laststance/skills --skill product-ideas
 npx skills add laststance/skills --skill product-inspiration
 npx skills add laststance/skills --skill prop-drill
 npx skills add laststance/skills --skill qa-video-evidence
@@ -80,6 +81,7 @@ npx skills add laststance/skills --skill visual-lint
 | [mac-security-sweep](skills/mac-security-sweep/) | Checks public CVEs and security advisories from the last 7 days (or a specified CVE/software) against this Mac, read-only. Proposes exact update commands for vulnerable installed versions or confirms no threats were detected. | macOS **(required)** |
 | [multi-provider-search](skills/multi-provider-search/) | Searches with five providers at once (built-in web search, Tavily, Firecrawl, Context7, Exa), one subagent per provider, then merges the findings into one cited answer that shows which provider found what. A missing provider is reported, never replaced by another. | [Tavily CLI](https://github.com/tavily-ai/cli) or MCP (recommended), [Firecrawl CLI](https://github.com/firecrawl/cli) or MCP (recommended), [Context7](https://github.com/upstash/context7) (recommended), [Exa MCP](https://github.com/exa-labs/exa-mcp-server) (recommended) |
 | [pr-tour](skills/pr-tour/) | Live onboarding tour of newly implemented code. Runs the target app in a debug session — the vscode-debug-mcp bridge and playwright-cli attach to the same Chrome — pauses at curated breakpoints inside the new code while driving the real UI, narrates each stop in chat mapping UI moments to exact file:line, and writes a replayable tour artifact (before/after screenshots + deep-trace-extension replay table). | `playwright-cli` **(required)**, [Debug MCP Bridge](https://github.com/laststance/vscode-debug-mcp) **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
+| [product-ideas](skills/product-ideas/) | Propose about 20 feature ideas for a product, each with a screen design, a user flow and a one-screen HTML mock. Sort them into liked, disliked and partly liked, then combine what was liked into roadmap items. Asks each time whether to use your past preferences. | [Python 3](https://www.python.org/) (recommended), web search (recommended) |
 | [product-inspiration](skills/product-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [prop-drill](skills/prop-drill/) | Trace React prop-drilling paths from origin definition to leaf consumers. Shows the original prop definition as a clickable code block, the full drilling route as a table, and a Mermaid flowchart. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
 | [qa-video-evidence](skills/qa-video-evidence/) | Records a QA evidence video of a web app. The real browser session plays beside a HUD that names the step, its checks, the operation in progress, each API call with its real duration, and console errors and warnings. Idle time is fast-forwarded under a badge that says why. Writes one 1920×1080 mp4 plus `summary.json`, and ships a `CLAUDE.md` snippet that makes every browser QA leave one. | `playwright-cli` **(required)**, `ffmpeg` with `libx264` **(required)**, [Node.js](https://nodejs.org/) 20+ **(required)** |
@@ -121,6 +123,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /mac-security-sweep                 # Check last 7 days of CVEs against this Mac (read-only)
 /multi-provider-search what changed in React 19  # One subagent per search provider, one merged answer
 /pr-tour                             # Live debug-session tour of newly written code
+/product-ideas Notion               # Sort about 20 feature ideas and turn the liked ones into a roadmap
 /product-inspiration                # Get UI/feature inspiration
 /prop-drill orderData OrderTable    # Trace prop-drilling path
 /qa-video-evidence 42 --url http://localhost:3000  # Record a QA evidence video for PR #42
