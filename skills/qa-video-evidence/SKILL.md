@@ -48,7 +48,7 @@ Shell variables do not last from one tool call to the next. Set `QVE`, and `RUN`
 | `node "$QVE" act --run <dir> --text "<text>" [--mark "<label>"] -- <playwright-cli args>` | Runs the command as an 操作 of the current step, at real speed. `--mark` draws an orange box and label on the target first. Exit code is the wrapped command's. |
 | `node "$QVE" prep --run <dir> start\|end` | Marks setup that is not an 操作. |
 | `node "$QVE" result --run <dir> <n> ok\|ng\|skipped [--note "<text>"]` | Sets the result of step n. |
-| `node "$QVE" stop --run <dir>` | Stops recording and closes the session. |
+| `node "$QVE" stop --run <dir>` | Stops recording, closes the session and deletes `.playwright-cli/` from the run folder. `playwright-cli` keeps its console log and page snapshots there, and every file you save without `--filename`. |
 | `node "$QVE" render --run <dir> [--lang ja\|en]` | Writes the mp4, `summary.json` and `hud-states.json`, and prints the mp4 path. Prints one warning line on stderr per outside host the app sent writes to. |
 | `node "$QVE" verify --run <dir>` | Checks the mp4 with `ffprobe` and writes `contact-sheet.jpg`. |
 
@@ -122,7 +122,7 @@ node "$QVE" result --run "$RUN" 1 ok
 
 - A check fails, or an `act` exits non-zero twice: `result <n> ng --note "<what went wrong>"`, then go to the next step.
 - A step cannot start: `step <n>`, then `result <n> skipped --note "<why>"`.
-- You give up the run before `stop`: its browser stays open. Look for it with `node "$QVE" pw --run "$RUN" -- list` and close it with `node "$QVE" pw --run "$RUN" -- close`. Never look with a bare `playwright-cli list`: a machine can hold two installs, and neither lists the other's sessions.
+- You give up the run before `stop`: its browser stays open. Look for it with `node "$QVE" pw --run "$RUN" -- list` and close it with `node "$QVE" pw --run "$RUN" -- close`. Then delete `$RUN/.playwright-cli/`: it holds unmasked URLs, and only `stop` and `render` delete it for you. Never look with a bare `playwright-cli list`: a machine can hold two installs, and neither lists the other's sessions.
 
 ### 8. Stop, render, verify
 
@@ -140,9 +140,9 @@ Report the mp4 path, each step's result, and which outside hosts the app sent wr
 
 - Folder: `--out`, else `$QA_VIDEO_EVIDENCE_DIR`, else `~/qa-video-evidence/<basename of the git top level>/`.
 - Video: `<out>/<name>-<YYYYMMDD-HHMMSS>.mp4`.
-- Run folder `<out>/<name>-<YYYYMMDD-HHMMSS>/`: `plan.json`, `timeline.jsonl`, `raw.webm`, `first.png`, `last.png`, `summary.json`, `hud-states.json`, `contact-sheet.jpg`, `cli.config.json`, `.playwright-cli/`.
+- Run folder `<out>/<name>-<YYYYMMDD-HHMMSS>/`: `plan.json`, `timeline.jsonl`, `raw.webm`, `first.png`, `last.png`, `summary.json`, `hud-states.json`, `contact-sheet.jpg`, `cli.config.json`.
 
-In the video, `timeline.jsonl`, `hud-states.json` and `summary.json`, every URL is masked, also one inside console text, a note or the plan: a query value shows only when it is plain, such as a word, number or date, and a long id in the path keeps only its first 4 characters. A secret outside a URL is not masked: watch the video before you share it. `playwright-cli` writes its own page snapshots and console log to `.playwright-cli/`, and those are not masked: leave that folder out when you share a run folder. Request headers and bodies are never captured. Personal data on the page itself is not blurred.
+In the video, `timeline.jsonl`, `hud-states.json` and `summary.json`, every URL is masked, also one inside console text, a note or the plan: a query value shows only when it is plain, such as a word, number or date, and a long id in the path keeps only its first 4 characters. A secret outside a URL is not masked: watch the video before you share it. Request headers and bodies are never captured. Personal data on the page itself is not blurred.
 
 ## Make every browser QA leave a video
 

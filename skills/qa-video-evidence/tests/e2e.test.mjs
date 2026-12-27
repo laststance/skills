@@ -89,6 +89,16 @@ function firstFrameWithColor(video, x, y, hex) {
   return -1;
 }
 
+/** Every file under a folder whose bytes hold `text`, as paths inside the folder. */
+function filesHolding(folder, text) {
+  return fs
+    .readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .filter((file) => fs.readFileSync(file).includes(text))
+    .map((file) => path.relative(folder, file));
+}
+
 function ffprobe(file) {
   return JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file], { encoding: 'utf8' }).stdout);
 }
@@ -278,18 +288,19 @@ describe('demo app, end to end', () => {
     assert.ok(fs.existsSync(path.join(run, 'contact-sheet.jpg')));
   });
 
-  // protects=the docs name every file and folder a run leaves behind; fails_when=a run folder holds an entry that the run-folder list of SKILL.md or hud-layout.md leaves out; no_claim=does not check that every named entry exists
-  test('the run-folder lists of SKILL.md and hud-layout.md name every entry of the verified run folder', () => {
+  // protects=the docs name exactly the files and folders a run leaves behind; fails_when=the run-folder list of SKILL.md or hud-layout.md leaves out an entry of the run folder, or names one that is not there, such as .playwright-cli/; no_claim=none beyond protects
+  test('the run-folder lists of SKILL.md and hud-layout.md name exactly the entries of the verified run folder', () => {
     // Arrange
     assert.ok(run, 'the ja run above produced a run folder');
     const lists = ['SKILL.md', 'references/hud-layout.md'].map((file) => fs.readFileSync(path.join(SKILL, file), 'utf8').match(/^(?:- )?Run folder .*$/m)[0]);
 
     // Act
     const entries = fs.readdirSync(run, { withFileTypes: true }).map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
-    const unnamed = lists.map((list) => entries.filter((name) => !list.includes(`\`${name}\``)));
+    // The first code span of a list is the run folder itself.
+    const named = lists.map((list) => [...list.matchAll(/`([^`]+)`/g)].slice(1).map((m) => m[1]).sort());
 
     // Assert
-    assert.deepEqual(unnamed, [[], []]);
+    assert.deepEqual(named, [entries.sort(), entries.sort()]);
   });
 
   // protects=render --lang en relabels the same run in English; fails_when=any of Checks, Now doing, Operations is missing or any of 確認事項, 今していること, 操作 remains; no_claim=checks hud-states.json labels; the stills are drawn from the same states
@@ -306,10 +317,11 @@ describe('demo app, end to end', () => {
     for (const label of ['確認事項', '今していること', '操作']) assert.ok(!json.includes(label), `${label} is still there`);
   });
 
-  // protects=two runs on one machine at the same time each record their own app and both render, with marks on a snapshot ref and a locator expression, the URLs in a console line and a note masked, and the write to an outside host in summary.json; fails_when=a mark is missing or off its target when the command runs, a target that is not found or has no box does not stop act with exit 2, one run closes, records or drains the other's browser, either verify is not 0, a session of either run stays open, the token of the console line or the note is in timeline.jsonl or hud-states.json, or outsideWrites misses the POST; no_claim=two runs from one demo server, started 1 s apart
+  // protects=two runs on one machine at the same time each record their own app and both render, with marks on a snapshot ref and a locator expression, the URLs in a console line and a note masked, no file with the raw token left in the run folder, and the write to an outside host in summary.json; fails_when=a mark is missing or off its target when the command runs, a target that is not found or has no box does not stop act with exit 2, one run closes, records or drains the other's browser, either verify is not 0, a session of either run stays open, the token of the console line or the note is in any file of the run folder, .playwright-cli/ is still there after stop, or outsideWrites misses the POST; no_claim=two runs from one demo server, started 1 s apart
   test('two runs started 1 second apart both verify, and neither leaves a session', async () => {
     // Arrange
     const marks = [];
+    const leftByStop = [];
     const record = async () => {
       const folder = (await okAsync('open', '--plan', PLAN, '--url', url, '--out', out)).trim();
       await okAsync('pw', '--run', folder, '--', 'eval', WATCH_MARKS);
@@ -328,7 +340,10 @@ describe('demo app, end to end', () => {
       marks.push(JSON.parse(await okAsync('pw', '--run', folder, '--', '--raw', 'eval', 'window.marks')));
       await okAsync('act', '--run', folder, '--text', 'Click Send outside', '--', 'click', '#send-outside');
       await okAsync('result', '--run', folder, '1', 'ok', '--note', 'GET /x?token=abc123 gave 200');
+      const beforeStop = filesHolding(folder, 'abc123');
       await okAsync('stop', '--run', folder);
+      // Looked at before render, which deletes the folder too.
+      leftByStop.push({ beforeStop, playwrightCli: fs.existsSync(path.join(folder, '.playwright-cli')) });
       await okAsync('render', '--run', folder);
       await okAsync('verify', '--run', folder);
       return folder;
@@ -355,8 +370,13 @@ describe('demo app, end to end', () => {
       const text = fs.readFileSync(file, 'utf8');
       assert.ok(text.includes('GET http://127.0.0.1/x?token=***&id=5 failed'), `${file} holds no masked console line`);
       assert.ok(text.includes('GET /x?token=*** gave 200'), `${file} holds no masked note`);
-      assert.ok(!text.includes('abc123'), `${file} holds the unmasked token`);
     }
+    // playwright-cli logged the raw console line, stop deleted that log, and no file of the finished run holds the token.
+    for (const { beforeStop, playwrightCli } of leftByStop) {
+      assert.match(beforeStop.join(), /^\.playwright-cli\/console-[^,]+\.log$/);
+      assert.equal(playwrightCli, false, 'stop left .playwright-cli/');
+    }
+    assert.deepEqual(folders.map((folder) => filesHolding(folder, 'abc123')), [[], []]);
     assert.deepEqual(folders.map((folder) => openSessions(path.basename(folder))), [[], []]);
   });
 
