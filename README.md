@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-35-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-36-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -35,6 +35,7 @@ npx skills add laststance/skills --skill design-review
 npx skills add laststance/skills --skill dnd
 npx skills add laststance/skills --skill explain
 npx skills add laststance/skills --skill explain-diff-html
+npx skills add laststance/skills --skill generate-impeccable-prompt
 npx skills add laststance/skills --skill generating-codebase-wiki
 npx skills add laststance/skills --skill learn-html
 npx skills add laststance/skills --skill locate-ui-from-code
@@ -76,6 +77,7 @@ npx skills add laststance/skills --skill visual-lint
 | [dnd](skills/dnd/) | Browser drag-and-drop QA via coordinate-based pointer ops, plus video + drop+10-frame evidence for motion-sensitive bugs (DragOverlay rollback, ghost return). Knowledge-injection skill loaded by browser-using skills (e.g. `ux-gap-detector`) before any browser interaction — ref-based `drag` returns false success on `dnd-kit` and similar libraries. | `playwright-cli` **(required)**, `ffmpeg` (recommended for frame extraction) |
 | [explain](skills/explain/) | Deep, systematic explanation of code, concepts, and system behavior. Always operates at advanced level with introspection markers and validation. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
 | [explain-diff-html](skills/explain-diff-html/) | Explains a diff, branch, or PR as one self-contained interactive HTML page — deep background, core intuition with toy-data figures, a grouped code walkthrough, and a five-question multiple-choice quiz that checks the reader actually understood the change. Explores surrounding code for context; diagrams are HTML, never ASCII. | — |
+| [generate-impeccable-prompt](skills/generate-impeccable-prompt/) | Turns a vague design wish ("make it prettier", "it looks amateur") into the right `/impeccable` command and a ready-to-send prompt. Reads the installed impeccable version, the project's rules, and the real screen, then replaces adjectives with measured problems and pass conditions. Writes the prompt only and never edits the project. | [Impeccable](https://github.com/pbakaus/impeccable) **(required)**, `playwright-cli` or another browser tool (recommended) |
 | [generating-codebase-wiki](skills/generating-codebase-wiki/) | Generate a local DeepWiki-style static HTML site that explains a codebase with numbered chapters, mermaid diagrams that name real symbols, and path:line citations. | — |
 | [learn-html](skills/learn-html/) | Answers a general "how does X work?" question as one self-contained interactive HTML explainer (background → intuition → mechanics → quiz). Every factual claim must be sourced — docs lookup, a live measurement, or a repo grep — and anything unverified is flagged inline rather than smoothed into confident prose. Output language follows the question's language. | [Context7 MCP](https://github.com/upstash/context7) (recommended) |
 | [locate-ui-from-code](skills/locate-ui-from-code/) | Code → screen: locate UI with on-screen highlight overlay (ring + file badge), reach logic branches (`debugger`, `if`, `useEffect`, handlers) by executing the user operations that trigger them, and capture DOM dump + highlighted screenshots. Agent runs the reach recipe itself and leaves the browser open for DevTools. Tool-agnostic — `cursor-ide-browser` MCP (Cursor), `playwright-cli` (Codex/Claude Code), chrome-devtools MCP when available. | `playwright-cli` (Codex/Claude Code), cursor-ide-browser MCP (Cursor), chrome-devtools MCP (recommended) |
@@ -118,6 +120,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /dnd                                # Load drag-and-drop coordinate-based verification protocol
 /explain src/auth/middleware.ts      # Deep code explanation
 /explain-diff-html 42               # Interactive HTML PR walkthrough + quiz
+/generate-impeccable-prompt the cards feel cluttered  # Pick the /impeccable command and write its prompt
 /generating-codebase-wiki <repo>    # DeepWiki-style static HTML wiki of a codebase
 /learn-html compositionend          # Sourced HTML explainer: background → mechanics → quiz
 /locate-ui-from-code FolderHeader     # Locate render target with screenshot + DOM dump
