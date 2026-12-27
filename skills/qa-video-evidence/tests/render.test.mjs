@@ -149,8 +149,8 @@ describe('render from a canned timeline (no app session)', () => {
     ]);
   });
 
-  // protects=hud-states.json describes what is drawn, the stills land on the video in the right regions, and render cleans up; fails_when=the badge or masked params are missing, a token of the run folder is in hud-states.json or summary.json, the band or panel colors are wrong, hud/ is left behind, or the HUD session stays open; no_claim=raw.webm is ffmpeg testsrc and the timeline is canned
-  test('render draws the HUD over the video, writes hud-states.json and removes hud/', () => {
+  // protects=hud-states.json describes what is drawn, the stills land on the video in the right regions, and render cleans up; fails_when=the badge or masked params are missing, a token of the run folder is in hud-states.json or summary.json, the band or panel colors are wrong, hud/ or .playwright-cli/ is left behind, or the HUD session stays open; no_claim=raw.webm is ffmpeg testsrc and the timeline is canned
+  test('render draws the HUD over the video, writes hud-states.json and removes hud/ and .playwright-cli/', () => {
     // Arrange
     const mp4 = `${run}.mp4`;
 
@@ -171,6 +171,7 @@ describe('render from a canned timeline (no app session)', () => {
     assertColor(band, '#111827', 'top band at (10, 10)');
     assertColor(panel, '#0b1220', 'side panel at (1900, 1070)');
     assert.equal(fs.existsSync(path.join(run, 'hud')), false);
+    assert.equal(fs.existsSync(path.join(run, '.playwright-cli')), false);
     assert.deepEqual(openSessions(path.basename(run)), []);
   });
 });

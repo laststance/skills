@@ -12,7 +12,8 @@
  *
  * Every `playwright-cli` call uses a session named after the run folder, so
  * runs never share a browser, and runs with `cwd` = the run folder, so
- * `.playwright-cli/` never lands in the project.
+ * `.playwright-cli/` never lands in the project. `closeSession` deletes that
+ * folder, because nothing masks what `playwright-cli` writes there.
  *
  * Usage: node qa-video-evidence.mjs <command> [options]; see SKILL.md.
  */
@@ -206,6 +207,23 @@ function hudSession(run) {
 function playwright(session, cwd, args, stdio = 'pipe') {
   const result = spawnSync('playwright-cli', [`-s=${session}`, ...args], { cwd, encoding: 'utf8', stdio, maxBuffer: MAX_BUFFER });
   if (result.error) throw new Error(`playwright-cli: ${result.error.message}`);
+  return result;
+}
+
+/**
+ * Close one of a run's sessions and delete `.playwright-cli/` from the run folder.
+ *
+ * `playwright-cli` writes its console log and page snapshots there, and they
+ * hold raw URLs. `stop`, `render` and a failed `open` call this once they are
+ * done with their session. Nothing reads the folder after that.
+ *
+ * @param session - The app session or the HUD session of `run`.
+ * @param run - The run folder, which is the `cwd` of both sessions.
+ * @returns The result of `close`. The folder is deleted also when `close` failed.
+ */
+function closeSession(session, run) {
+  const result = playwright(session, run, ['close']);
+  fs.rmSync(path.join(run, '.playwright-cli'), { recursive: true, force: true });
   return result;
 }
 
@@ -434,7 +452,7 @@ async function open(argv) {
     runCode(appSession(run), run, ATTACH_CODE);
   } catch (error) {
     // The run folder is never printed, so no later command could close this browser.
-    playwright(appSession(run), run, ['close']);
+    closeSession(appSession(run), run);
     throw error;
   }
   console.log(run);
@@ -556,13 +574,13 @@ async function result(argv) {
   return 0;
 }
 
-/** Save last.png, stop raw.webm and close the session. */
+/** Save last.png, stop raw.webm, close the session and delete .playwright-cli/. */
 async function stop(argv) {
   const { values } = parse(argv, { run: { type: 'string' } });
   const run = runFolder(values.run);
   const { events, stoppedAt } = runCode(appSession(run), run, stopCode(path.join(run, 'last.png')));
   append(run, ...events, { t: stoppedAt, type: 'video-stop' });
-  mustSucceed(playwright(appSession(run), run, ['close']), 'playwright-cli close');
+  mustSucceed(closeSession(appSession(run), run), 'playwright-cli close');
   return 0;
 }
 
@@ -591,7 +609,7 @@ function drawStills(run, hud, states) {
     mustSucceed(playwright(hudSession(run), run, ['open', '--config=hud/cli.config.json', 'about:blank']), 'playwright-cli open (HUD)');
     mustSucceed(playwright(hudSession(run), run, ['--raw', 'run-code', '--filename=hud/draw.js']), 'drawing HUD stills');
   } finally {
-    playwright(hudSession(run), run, ['close']);
+    closeSession(hudSession(run), run);
   }
   return jobs.map((job) => job.path);
 }
@@ -650,7 +668,7 @@ async function writesOutside(events) {
   return writes.filter((_, k) => !hosts[k].local);
 }
 
-/** Write the mp4, summary.json and hud-states.json; delete hud/. */
+/** Write the mp4, summary.json and hud-states.json; delete hud/ and .playwright-cli/. */
 async function render(argv) {
   const { values } = parse(argv, { run: { type: 'string' }, lang: { type: 'string' } });
   const run = runFolder(values.run);
