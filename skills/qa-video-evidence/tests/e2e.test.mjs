@@ -91,12 +91,10 @@ function firstFrameWithColor(video, x, y, hex) {
 
 /** Every file under a folder whose bytes hold `text`, as paths inside the folder. */
 function filesHolding(folder, text) {
-  return fs
-    .readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.join(entry.parentPath, entry.name))
-    .filter((file) => fs.readFileSync(file).includes(text))
-    .map((file) => path.relative(folder, file));
+  return fs.readdirSync(folder, { recursive: true }).filter((name) => {
+    const file = path.join(folder, name);
+    return fs.statSync(file).isFile() && fs.readFileSync(file).includes(text);
+  });
 }
 
 function ffprobe(file) {
