@@ -3,7 +3,7 @@ name: product-ideas
 description: |
   Propose about 20 feature ideas for a product, each with a screen design, a user flow and a clickable three-screen mock. The owner sorts them like cards into liked, disliked and partly liked, and the liked ideas and parts are combined into roadmap items.
   Use when: someone asks what to build next, wants many product or feature ideas to choose from, or needs candidates for a roadmap. The product can be their own project or a known app such as X, Notion or TikTok.
-  Use another skill when: an existing app needs a review of its current journeys and at most three ranked fixes (ux-opportunities), or the feature is already decided and its UI options need comparing (product-inspiration).
+  Use another skill when: an existing app needs a review of its current journeys and at most three ranked fixes (ux-opportunities), or the feature is already decided and its UI options need comparing (ux-inspiration).
   Keywords: feature ideas, product ideas, roadmap, brainstorm, 機能案, プロダクト案, アイデア出し, ロードマップ, 次に何を作る.
 metadata:
   argument-hint: "[product, project path or URL] [theme]"

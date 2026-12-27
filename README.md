@@ -44,7 +44,6 @@ npx skills add laststance/skills --skill macos-app-shell
 npx skills add laststance/skills --skill multi-provider-search
 npx skills add laststance/skills --skill pr-tour
 npx skills add laststance/skills --skill product-ideas
-npx skills add laststance/skills --skill product-inspiration
 npx skills add laststance/skills --skill prop-drill
 npx skills add laststance/skills --skill qa-video-evidence
 npx skills add laststance/skills --skill setup-claude-md-with-agents-md-symlink
@@ -53,6 +52,7 @@ npx skills add laststance/skills --skill source-grounded-research
 npx skills add laststance/skills --skill ts-pattern-refactor
 npx skills add laststance/skills --skill type-expand
 npx skills add laststance/skills --skill ux-gap-detector
+npx skills add laststance/skills --skill ux-inspiration
 npx skills add laststance/skills --skill ux-opportunities
 npx skills add laststance/skills --skill visual-lint
 ```
@@ -86,7 +86,6 @@ npx skills add laststance/skills --skill visual-lint
 | [multi-provider-search](skills/multi-provider-search/) | Searches with five providers at once (built-in web search, Tavily, Firecrawl, Context7, Exa), one subagent per provider, then merges the findings into one cited answer that shows which provider found what. A missing provider is reported, never replaced by another. | [Tavily CLI](https://github.com/tavily-ai/cli) or MCP (recommended), [Firecrawl CLI](https://github.com/firecrawl/cli) or MCP (recommended), [Context7](https://github.com/upstash/context7) (recommended), [Exa MCP](https://github.com/exa-labs/exa-mcp-server) (recommended) |
 | [pr-tour](skills/pr-tour/) | Live onboarding tour of newly implemented code. Runs the target app in a debug session — the vscode-debug-mcp bridge and playwright-cli attach to the same Chrome — pauses at curated breakpoints inside the new code while driving the real UI, narrates each stop in chat mapping UI moments to exact file:line, and writes a replayable tour artifact (before/after screenshots + deep-trace-extension replay table). | `playwright-cli` **(required)**, [Debug MCP Bridge](https://github.com/laststance/vscode-debug-mcp) **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [product-ideas](skills/product-ideas/) | Propose about 20 feature ideas for a product, each with a screen design, a user flow and a clickable three-screen mock. Sort them like cards into liked, disliked and partly liked, then combine what was liked into roadmap items. Asks each time whether to use your past preferences. | [Python 3](https://www.python.org/) (recommended), web search (recommended) |
-| [product-inspiration](skills/product-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [prop-drill](skills/prop-drill/) | Trace React prop-drilling paths from origin definition to leaf consumers. Shows the original prop definition as a clickable code block, the full drilling route as a table, and a Mermaid flowchart. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
 | [qa-video-evidence](skills/qa-video-evidence/) | Records a QA evidence video of a web app. The real browser session plays beside a HUD that names the step, its checks, the operation in progress, each API call with its real duration, and console errors and warnings. Idle time is fast-forwarded under a badge that says why. Writes one 1920×1080 mp4 plus `summary.json`, and ships a `CLAUDE.md` snippet that makes every browser QA leave one. | `playwright-cli` **(required)**, `ffmpeg` with `libx264` **(required)**, [Node.js](https://nodejs.org/) 20+ **(required)** |
 | [setup-claude-md-with-agents-md-symlink](skills/setup-claude-md-with-agents-md-symlink/) | Convert AGENTS.md files under given directories into symlinks of CLAUDE.md as the single source of truth. Merges differing pairs only after verifying facts against project state, and respects conversion-forbidding project rules, upstream/vendored trees, and local-only gitignore policies. | [fd](https://github.com/sharkdp/fd) (recommended) |
@@ -95,6 +94,7 @@ npx skills add laststance/skills --skill visual-lint
 | [ts-pattern-refactor](skills/ts-pattern-refactor/) | Detect and refactor conditional code to ts-pattern's `match().with().exhaustive()`. Refactors JSX branching, chained ternaries, and discriminated-union dispatch — but deliberately leaves plain single-condition if-chains alone. Codifies syntactic-form × context judgment criteria. | [ts-pattern](https://github.com/gvergnaud/ts-pattern) **(required)**, [Context7](https://github.com/upstash/context7) (recommended), [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [type-expand](skills/type-expand/) | Expands TypeScript type aliases into concrete, primitive-resolved shapes — unions, intersections, generics, conditional types, infer-based types, and common utility types as far as statically resolvable. Use when IDE hover only shows alias names. | [tsx](https://github.com/privatenumber/tsx) (recommended), TypeScript project `tsconfig.json` **(required)** |
 | [ux-gap-detector](skills/ux-gap-detector/) | Detects UI/UX quality gaps in authenticated SaaS web apps via `playwright-cli`. Crawls app interior, captures screenshots, scores across 4 dimensions (Typography & Spacing, Interactive States, Content Hierarchy, Loading & Error UX), and generates an actionable Markdown gap report. Optionally creates GitHub Issues. | `playwright-cli` **(required)**, [Serena MCP](https://github.com/oraios/serena) (recommended) |
+| [ux-inspiration](skills/ux-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [ux-opportunities](skills/ux-opportunities/) | Find what to add, move or remove in an existing app. Compares user journeys with sourced market examples and previous outcomes, then presents ranked changes in an offline before-and-after HTML report. | [Python 3.9+ with SQLite](https://docs.python.org/3/library/sqlite3.html) **(required)** |
 | [visual-lint](skills/visual-lint/) | ESLint for rendered UI. Screenshots a running app via `playwright-cli` to detect wrapping, clipping, overlap, misalignment, and unreadable badge text. Checks colored badges against their backgrounds and explicit foreground requirements in light/dark themes. Baseline-free and read-only — reports cited findings without editing source or claiming unmeasured contrast ratios. | `playwright-cli` **(required)** |
 
@@ -130,7 +130,6 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /multi-provider-search what changed in React 19  # One subagent per search provider, one merged answer
 /pr-tour                             # Live debug-session tour of newly written code
 /product-ideas Notion               # Sort about 20 feature ideas and turn the liked ones into a roadmap
-/product-inspiration                # Get UI/feature inspiration
 /prop-drill orderData OrderTable    # Trace prop-drilling path
 /qa-video-evidence 42 --url http://localhost:3000  # Record a QA evidence video for PR #42
 /skill-retro                         # Review the last skill run and apply supported fixes
@@ -139,6 +138,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /ts-pattern-refactor                # Sweep codebase for ts-pattern refactor opportunities
 /type-expand OrderItemSetting       # Expand a TypeScript type alias to its concrete shape
 /ux-gap-detector                    # Detect UX gaps in authenticated SaaS web app
+/ux-inspiration                     # Get UI/feature inspiration
 /ux-opportunities                   # Discover and compare the most useful UX changes for this app
 /visual-lint                        # Check rendered UI defects and badge readability across themes
 ```
