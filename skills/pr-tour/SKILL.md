@@ -50,7 +50,7 @@ A tour turns "the diff the agent wrote" into a guided, runtime-verified walkthro
 
 | Check | Command | Fix when it fails |
 |---|---|---|
-| Bridge extension alive, 0.2.0 or later | `curl -s http://127.0.0.1:7779/health` → `{"status":"ok","version":"0.2.0"}` | Older version: update the extension and reload the window; the steps below need 0.2.0. No answer: a red `Debug MCP: stopped` item in the IDE status bar tells why on hover, and a click starts the bridge. No such item: install **Debug MCP Bridge** (`laststance.vscode-debug-mcp-bridge`, [VS Code Marketplace / Open VSX](https://github.com/laststance/vscode-debug-mcp)) in the IDE **window that has the target project open**, or run command "Debug MCP Bridge: Start Server" there. The bridge binds 7779 per IDE window — the owning window is where paused files will open. |
+| Bridge extension alive, 0.2.1 or later | `curl -s http://127.0.0.1:7779/health` → `{"status":"ok","version":"0.2.1"}` | Older version: update the extension and reload the window; the steps below need 0.2.1. No answer: a red `Debug MCP: stopped` item in the IDE status bar tells why on hover, and a click starts the bridge. No such item: install **Debug MCP Bridge** (`laststance.vscode-debug-mcp-bridge`, [VS Code Marketplace / Open VSX](https://github.com/laststance/vscode-debug-mcp)) in the IDE **window that has the target project open**, or run command "Debug MCP Bridge: Start Server" there. The bridge binds 7779 per IDE window — the owning window is where paused files will open. |
 | playwright-cli | `playwright-cli --version` | `npm install -g @playwright/cli@latest` |
 | Chrome binary | `ls "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` | Any Chromium with `--remote-debugging-port` works; adjust path |
 | Target app boots | project dev command | Port taken: see what owns it with `lsof -nP -iTCP:<port> -sTCP:LISTEN`, then stop it the way the project's dev server docs say. Do not kill whatever holds the port: it can be Docker, and killing it stops every container |
@@ -146,11 +146,6 @@ playwright-cli -s=tour goto <browser origin>/
 # 5. js-debug attaches to the SAME Chrome via the bridge (inline config).
 #    urlFilter must match <browser origin> from step 3 — NOT the dev server
 #    port when the two differ — or the state stays "waiting".
-#    webpack dev server (`next dev --webpack`, or Next.js 15 and older without
-#    --turbopack): add  "perScriptSourcemaps": "yes"  to the config. Mount
-#    stops need it, together with the helper breakpoint of Step 4-b. Leave it
-#    out for Turbopack, and for bundles with hashed chunk names, where it makes
-#    the first run of a chunk miss.
 curl -s -X POST http://127.0.0.1:7779/debug/launch -H "Content-Type: application/json" -d '{
   "config": {
     "type": "chrome", "request": "attach", "name": "pr-tour attach",
@@ -179,11 +174,6 @@ curl -s http://127.0.0.1:7779/state
 #    IS the trigger — park one screen BEFORE it in step a and arm now, or the
 #    line will have already run by the time the breakpoint exists.
 curl -s -X POST http://127.0.0.1:7779/breakpoint -d '{"file":"<abs file>","line":N}'
-#    webpack dev server + mount stop: a single breakpoint is missed, because
-#    the first render runs before js-debug binds it. Set a helper on another
-#    line of the SAME file (not line 1) and remove it at once:
-curl -s -X POST http://127.0.0.1:7779/breakpoint -d '{"file":"<abs file>","line":<other line>}'
-curl -s -X DELETE http://127.0.0.1:7779/breakpoint -d '{"file":"<abs file>","line":<other line>}'
 
 # c. Fire the trigger IN THE BACKGROUND (the CLI call will time out when the BP
 #    hits mid-click — expected; the event was already dispatched).
@@ -281,7 +271,8 @@ Report: stops toured / skipped, artifact path, replay instructions.
 | Breakpoint never hits | Server-side/RSC line, wrong absolute path, or `urlFilter` mismatch (behind a reverse proxy the browser origin ≠ `localhost:<port>`) | Verify the line runs in the browser; use absolute file paths; filter on the browser-visible origin; check webRoot |
 | `/state` says `waiting` | No page matches `urlFilter`: Chrome shows the login host, or the filter names the wrong origin. `reason` lists the attached pages | Log in or open the app; the bridge follows by itself. Wrong filter: `POST /debug/stop`, then launch with the right one |
 | Launch answers `"success": false` with `"pending": true` | The launch still waits, for a matching page, a `preLaunchTask` or an IDE dialog; `error` says which | Fix what it waits for and check `/state`. Do not launch again; `POST /debug/stop` cancels it |
-| The mount stop of a new page never hits, but its handlers do | webpack dev server: the first render runs before js-debug binds the breakpoint | Both are needed: launch with `"perScriptSourcemaps": "yes"` (Step 3), and set and remove the helper breakpoint before the trigger (Step 4-b) |
+| The mount stop of a new page never hits, but its handlers do | webpack dev server: `webRoot` is not the app's folder or a folder above it, so the bridge cannot find the module | `POST /debug/stop`, then launch with the right `webRoot`. Do not add helper breakpoints: in the App Router they can make every page load take over 18 seconds |
+| A page takes over 18 seconds to load during the tour | webpack App Router: js-debug pauses in every module after breakpoints were added to the same `page.tsx` more than once | `POST /debug/stop`, then launch again |
 | The next stop's line has already run after `continue` | Both stops are in one `await` chain of the same click | Swap the breakpoint while paused, then continue (Step 4-g) |
 | Stale state after IDE-driven steps | Bridge misses events for sessions it didn't see start | Start bridge before `/debug/launch`; re-sync by calling `/state` after step commands |
 | Mount stop hits with `isOpen: false`, then again with `true` | Component is permanently mounted (modal toggled via `isOpen` prop), so the "mount" line runs on every parent re-render | Expected — evaluate the prop at each hit and continue past the pre-open hit; narrate the always-mounted structure as a finding |
