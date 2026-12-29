@@ -4,7 +4,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-compatible-D97757?style=flat-square&logo=claude&logoColor=white)](https://code.claude.com/docs/en/skills)
 [![Cursor](https://img.shields.io/badge/Cursor-compatible-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/docs/skills)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-compatible-111827?style=flat-square&logo=openai&logoColor=white)](https://developers.openai.com/codex/skills)
-[![Skills](https://img.shields.io/badge/skills-36-2563EB?style=flat-square)](#available-skills)
+[![Skills](https://img.shields.io/badge/skills-37-2563EB?style=flat-square)](#available-skills)
 
 Agent skills for AI coding assistants. Install via [skills.sh](https://skills.sh).
 
@@ -55,6 +55,7 @@ npx skills add laststance/skills --skill ux-gap-detector
 npx skills add laststance/skills --skill ux-inspiration
 npx skills add laststance/skills --skill ux-opportunities
 npx skills add laststance/skills --skill visual-lint
+npx skills add laststance/skills --skill zoxide-style-help
 ```
 
 ## Available Skills
@@ -97,6 +98,7 @@ npx skills add laststance/skills --skill visual-lint
 | [ux-inspiration](skills/ux-inspiration/) | Provides UI/feature implementation inspiration by researching top-tier apps. Implements all proposed patterns in _trials/ folder for hands-on evaluation, records the research and its sources, and can save the proposals together with that record to a folder in your home directory. | [Tavily MCP](https://github.com/tavily-ai/tavily-mcp-server) (recommended) |
 | [ux-opportunities](skills/ux-opportunities/) | Find what to add, move or remove in an existing app. Compares user journeys with sourced market examples and previous outcomes, then presents ranked changes in an offline before-and-after HTML report. | [Python 3.9+ with SQLite](https://docs.python.org/3/library/sqlite3.html) **(required)** |
 | [visual-lint](skills/visual-lint/) | ESLint for rendered UI. Screenshots a running app via `playwright-cli` to detect wrapping, clipping, overlap, misalignment, and unreadable badge text. Checks colored badges against their backgrounds and explicit foreground requirements in light/dark themes. Baseline-free and read-only — reports cited findings without editing source or claiming unmeasured contrast ratios. | `playwright-cli` **(required)** |
+| [zoxide-style-help](skills/zoxide-style-help/) | Gives a CLI the `--help` screen of zoxide: version, author, URL and a one-line description, then bold underlined titles over aligned lists. Adds a `--version` flag that prints the same first line, and keeps pipes and dumb terminals free of escape codes. Works with or without an argument parser. | [zoxide](https://github.com/ajeetdsouza/zoxide) (recommended, to compare) |
 
 ## Usage
 
@@ -141,6 +143,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /ux-inspiration                     # Get UI/feature inspiration
 /ux-opportunities                   # Discover and compare the most useful UX changes for this app
 /visual-lint                        # Check rendered UI defects and badge readability across themes
+/zoxide-style-help ~/dev/mytool     # Give a CLI zoxide's --help layout and a --version flag
 ```
 
 ## License
