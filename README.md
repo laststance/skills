@@ -73,7 +73,7 @@ npx skills add laststance/skills --skill zoxide-style-help
 | [colorful-type](skills/colorful-type/) | Replace colorless primitives (`string`, `number`, `boolean`) with domain-rich types. Adds branded types, JSDoc, and named type aliases to communicate intent. | — |
 | [component-hierarchy](skills/component-hierarchy/) | Visualize where a React component sits in the Next.js tree (Page → target) as an ASCII diagram with file paths. Supports App Router and Pages Router. | — |
 | [cookie](skills/cookie/) | Copy Google Chrome's cookies into `playwright-cli` (macOS) so its browser inherits every logged-in session (GitHub, etc.). Decrypts via the macOS Keychain, loads per-cookie, verifies before navigating, and deletes the plaintext token files after. | `playwright-cli` **(required)**, Node.js **(required)** |
-| [deep-trace](skills/deep-trace/) | Line-by-line execution path tracer for PR diffs, git diffs, or specified code sections. Maps every line to its screen/URL, data flow, and execution context like a debugger's step-through. | [Serena MCP](https://github.com/oraios/serena) (recommended) |
+| [deep-trace](skills/deep-trace/) | Trace the execution path of a PR, a diff, a file, a function, or a question about the code. Replies with only a Mermaid sequence diagram and a table to load into the [Deep Trace Navigation](https://github.com/laststance/deep-trace-extension) VS Code extension. | [Serena MCP](https://github.com/oraios/serena) (recommended) |
 | [design-review](skills/design-review/) | Review rendered screens for hierarchy, text breaks, spacing and interaction problems. Check geometry against the pixels, then verify fixes when requested with `--fix`. | Screenshots or a browser. DOM measurements require page evaluation. |
 | [dnd](skills/dnd/) | Browser drag-and-drop QA via coordinate-based pointer ops, plus video + drop+10-frame evidence for motion-sensitive bugs (DragOverlay rollback, ghost return). Knowledge-injection skill loaded by browser-using skills (e.g. `ux-gap-detector`) before any browser interaction — ref-based `drag` returns false success on `dnd-kit` and similar libraries. | `playwright-cli` **(required)**, `ffmpeg` (recommended for frame extraction) |
 | [explain](skills/explain/) | Deep, systematic explanation of code, concepts, and system behavior. Always operates at advanced level with introspection markers and validation. | [Serena MCP](https://github.com/oraios/serena) (recommended), [Context7](https://github.com/upstash/context7) (recommended) |
@@ -117,6 +117,7 @@ After installation, invoke skills as slash commands in your AI coding assistant:
 /component-hierarchy Button.tsx      # ASCII tree from Page down to target component
 /cookie                             # Import Chrome cookies into a playwright-cli session
 /deep-trace 42                      # Trace PR #42 line-by-line
+/deep-trace How does login work?    # Trace the code that answers a question
 /design-review /settings --quick    # Review a screen and its next state
 /design-review /settings --fix      # Repair and recheck confirmed defects
 /dnd                                # Load drag-and-drop coordinate-based verification protocol
