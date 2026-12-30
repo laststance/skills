@@ -5,146 +5,178 @@ description: Refactor branches to ts-pattern
 
 # ts-pattern Refactor
 
-## Codex Compatibility
-When running this skill in Codex, translate Claude Code-only primitives before acting: `AskUserQuestion` -> chat/request_user_input, `TodoWrite` -> `update_plan`, `Task`/`TaskCreate`/`TeamCreate`/`SendMessage` -> `spawn_agent`/`send_input`/`wait_agent` when available and allowed, and `EnterPlanMode`/`ExitPlanMode` -> a concise chat plan plus explicit approval.
-Resolve `Read`/`Write`/`Edit`/`Bash`/`WebSearch`/`WebFetch` to Codex file/shell/web tools, and map `~/.claude/...` paths to `~/.agents/...` or `~/.codex/...` unless the task explicitly targets Claude Code.
+Convert every branch whose cases `.exhaustive()` can prove complete to `match().with().exhaustive()`.
 
-## Cursor Compatibility
-When running this skill in Cursor Agent, translate Claude Code-only primitives before acting: `AskUserQuestion` -> `AskQuestion`; `TodoWrite` -> Cursor `TodoWrite` or an equivalent checklist; `Task`/`TaskCreate`/`TeamCreate`/`SendMessage`/multi-agent flows -> Cursor `Task` (subagents), parallel Tasks, or `run_in_background` when allowed (`TeamCreate`/`SendMessage` may have no exact match); `EnterPlanMode`/`ExitPlanMode` -> Plan mode (`SwitchMode` / `CreatePlan`) plus explicit user approval.
-Resolve `Read`/`Write`/`Edit`/`StrReplace`/`Bash`/web/search/MCP via Cursor Composer or Agent equivalents. MCP names written as `mcp__server__tool` typically map to `call_mcp_tool` with configured server identifiers. Map `~/.claude/...` to `~/.cursor/skills/`, `.cursor/skills/`, and `.cursor/rules/` unless the task explicitly targets Claude Code.
+## The Rule
 
+**If `.exhaustive()` can prove that no other case exists, convert. Size and form do not matter.** A two-line `if`, a two-case `switch`, a single ternary and a lone `{status === 'x' && <Block />}` all count, in JSX and in plain TS.
 
-Convert error-prone conditional code to `match().with().exhaustive()` — without over-applying it.
+This rule beats any branch-count threshold in other rule files or project memory (for example "ts-pattern for 4+ cases").
 
-## When to Use
+Look at the type of the **value under test**, not at the result of the comparison. `status === 'a'` tests `status`. `count > 0` tests `count`.
 
-- Sweeping a TS/React codebase for ts-pattern opportunities
-- A discriminated union (`{ kind: ... }`, `status: 'a' | 'b' | ...`) has grown new variants and the UI dispatch is scattered
-- Reviewing JSX with nested ternaries or `&&` fragment chains keyed off the same discriminator
+### Convert: the type is closed
 
-## Judgment Criteria
+| Type of the value | Arms that prove it |
+|---|---|
+| `boolean` | `true`, `false` |
+| Literal union, string enum | every member |
+| Discriminated union | `{ kind: 'x' }` for every variant |
+| `T \| null \| undefined` | `P.nullish`, `P.nonNullable` |
+| `string \| number`, `Error \| string` | `P.string`, `P.number`, `P.instanceOf(Error)` |
+| `T[]`, empty or not (`items.length === 0`) | `[]`, `[P._, ...P.array()]` |
+| Several closed values at once | `match([a, b])` with tuple patterns |
+| Numeric enum | Each member with its own number: `Num.Red satisfies 0 as 0`, `Num.Blue satisfies 1 as 1`. Plain `Num.Red` never proves it ([issue #183](https://github.com/gvergnaud/ts-pattern/issues/183)) |
 
-The number of branches alone is **not** the trigger. Look at **syntactic form × context**.
+### Leave: the type is open
 
-| Pattern | Refactor? | Why |
-|---|---|---|
-| JSX dispatch on a discriminator (renders different elements per variant) | **Yes** | JSX edits are visually noisy; ts-pattern keeps each branch's structure parallel |
-| Nested ternary (`a ? x : b ? y : z`) | **Yes** | Hard to edit; format breaks easily on add/remove |
-| Repeated `{x === 'a' && ...}{x === 'b' && ...}` chains on the same discriminator | **Yes** | Implicit fall-through bugs; ts-pattern enforces exhaustiveness |
-| Discriminated union with 4+ variants, dispatched anywhere | **Yes** | `.exhaustive()` catches missing variants at compile time |
-| Plain TS `if (x.kind === 'a') return ...; if (x.kind === 'b') return ...` | **No** | Single-condition if-chains are structurally hard to break — leave them |
-| 2-3 branch simple if/else or switch | **No** | Per react-rules.md: ts-pattern is for 4+ cases / discriminated unions |
-| Single-case `{status === 'x' && <Block />}` | **No** | One condition is fine as `&&` |
+- `number` or `string` tested for certain values: `count > 0`, `code === 404`, `switch (name) { … default: }`. Even `P.number.gt(0)` plus `P.number.lte(0)` fails with `NonExhaustiveError<number>`. A truthiness test on a nullable value is different: convert `if (name)` with `string | undefined`.
+- `any`, `unknown`, and generics such as `T | null` with `T` unresolved. For `T extends 'a' | 'b'`, `match<'a' | 'b'>(x)` works.
+- A compound condition with one open operand: `user && count > 0`.
 
-**Rule of thumb:** if a future variant addition could silently fall through the existing code, refactor. If the structure prevents that already, leave it.
+**Do not fake the proof.** These compile but prove nothing:
+
+- `.otherwise()`, or `P._` in place of the members you did not list. A new member would fall into it in silence. A wildcard may stand for a whole type, never for leftover members: `P.string` for the `string` in `string | undefined`, or `P._` for all of the second value in `[false, P._]`.
+- `match(count > 0)`. It proves `true` and `false`, not the cases of `count`.
+
+### Leave: the code cannot move into a handler
+
+`break`, `continue`, `yield`, or a `return` out of an enclosing loop cannot cross a handler function. Leave these and list them in the report.
+
+`Record<Status, X>` lookups are already checked by the compiler. They are not branches.
 
 ## Workflow
 
-### Phase 1 — Detect
+### 1. Set up
 
-Run these greps from repo root. Each surfaces a different smell:
+- `strict: true` must be on in `tsconfig.json`. Without it, `match(x: 'a' | null).with('a', …).exhaustive()` compiles and `null` throws at runtime.
+- Install or update `ts-pattern@latest` with the project's package manager. Use 5.9.1 or newer: it cuts type instantiations by 70-80% on big literal unions, which matters when every branch becomes a `match`.
+- Check the current API in Context7 (`/gvergnaud/ts-pattern`) before you use a pattern this file does not show.
+
+### 2. Find
+
+Run from the repo root. `rg` skips ignored files, and `-t ts` covers `.tsx` (`-t tsx` does not exist).
 
 ```bash
-# Nested ternaries — a ? b : c ? d : e
-rg -n --type ts --type tsx '\?\s*[^?:]+:\s*[^?:]+\?\s*[^?:]+:' src/
-
-# Repeated `===` checks on the same discriminator (status, kind, type)
-rg -n --type tsx '(status|kind|type)\s*===\s*' src/ | awk -F: '{print $1":"$2}' | sort | uniq -c | sort -rn | head -20
-
-# JSX `&&` chains on a discriminator (heuristic — review hits)
-rg -n --type tsx '\{\s*\w+\s*===\s*[\x27"]\w+[\x27"]\s*&&' src/
-
-# Existing ts-pattern usage (skip files that are already migrated)
-rg -l 'from .ts-pattern.' src/
+rg -n -t ts '\b(if|switch)\s*\('           # if, else if, switch
+rg -n -t ts '(^|\s)\?\s'                   # ternaries
+rg -n -t ts '&&\s*(\(?\s*<|\(?$)'          # JSX && fragments
 ```
 
-For discriminated-union sites, use Serena to find every dispatch:
+Every hit is a candidate. Read the type of the value under test (Serena, LSP hover, or the declaration) and apply The Rule. In a big repo, finish one folder at a time.
 
-```
-mcp__serena__find_referencing_symbols { name_path: "UpdateStatus", relative_path: "src/shared/types.ts" }
-```
+### 3. Convert
 
-Read `~/.claude/projects/<this-project>/memory/feedback_ts_pattern_threshold.md` if present — it records earlier decisions on this same codebase.
-
-### Phase 2 — Apply
-
-Use Context7 (`mcp__context7__query-docs` with library `/gvergnaud/ts-pattern`) for current API. Common conversions:
-
-**Nested ternary → match**
+**Two-line `if`**
 
 ```tsx
 // Before
-const label = status === 'error' ? error
-  : status === 'available' ? `Version ${v} available`
-  : status === 'downloading' ? `Downloading ${v}...`
-  : `Version ${v} ready`
+if (theme === 'dark') return '#000'
+return '#fff'
 
-// After
-const label = match(status)
-  .with('error', () => error)
-  .with('available', () => `Version ${v} available`)
-  .with('downloading', () => `Downloading ${v}...`)
-  .with('ready', () => `Version ${v} ready to install`)
+// After: theme is 'dark' | 'light'
+return match(theme)
+  .with('dark', () => '#000')
+  .with('light', () => '#fff')
   .exhaustive()
 ```
 
-**JSX if-chain on discriminated union → match**
+**Early return on a nullable value.** The rest of the function becomes the other arm. An arm may also `throw`.
 
 ```tsx
 // Before
-if (content.kind === 'empty') return <EmptyState />
-if (content.kind === 'binary') return <BinaryPlaceholder {...content} />
-if (content.kind === 'image') return <img src={content.data.dataUrl} />
-return <TextPreview content={content.data.content} />
+if (!user) return <SignIn />
+return <Profile name={user.name} />
 
-// After
-return match(content)
-  .with({ kind: 'empty' }, () => <EmptyState />)
-  .with({ kind: 'binary' }, ({ fileName, size }) => <BinaryPlaceholder fileName={fileName} size={size} />)
-  .with({ kind: 'image' }, ({ data }) => <img src={data.dataUrl} alt={data.name} />)
-  .with({ kind: 'text' }, ({ data }) => <TextPreview content={data.content} />)
+// After: user is User | null
+return match(user)
+  .with(null, () => <SignIn />)
+  .with(P.nonNullable, ({ name }) => <Profile name={name} />)
   .exhaustive()
 ```
 
-**Multiple values, same branch:**
+**Lone `&&` or `if` without `else`.** Name the members that do nothing.
 
 ```tsx
-.with('available', 'downloading', () => <Download className="..." />)
+// Before
+{status === 'error' && <Alert />}
+
+// After: status is 'error' | 'loading' | 'ready'
+{match(status)
+  .with('error', () => <Alert />)
+  .with('loading', 'ready', () => null)
+  .exhaustive()}
 ```
 
-**Add a one-line comment** above each `match()` block stating *why* the call site is exhaustive (e.g. "narrowed to four visible phases above"). Future readers should see at a glance that adding a variant breaks compilation here.
+**Assignment.** Assign the result. A `let` set inside handlers fails with TS2454.
 
-### Phase 3 — Verify
+```tsx
+// Before
+let label: string
+switch (result.kind) {
+  case 'ok': label = result.data; break
+  case 'error': label = result.message; break
+}
 
-Run in parallel; each must pass:
-
-```bash
-pnpm typecheck   # exhaustiveness errors surface here
-pnpm lint
-pnpm test        # vitest run (includes browser mode)
+// After: result is a discriminated union
+const label = match(result)
+  .with({ kind: 'ok' }, ({ data }) => data)
+  .with({ kind: 'error' }, ({ message }) => message)
+  .exhaustive()
 ```
 
-If the project has e2e:
+**Compound condition**
 
-```bash
-npx tsc -p e2e/tsconfig.json --noEmit  # e2e has its own tsconfig
-pnpm test:e2e
+```tsx
+// Before
+if (isAdmin && isOnline) return 'full'
+return 'limited'
+
+// After: both are boolean
+return match([isAdmin, isOnline])
+  .with([true, true], () => 'full')
+  .with([true, false], [false, P._], () => 'limited')
+  .exhaustive()
 ```
 
-Any failure → fix or revert that single file → re-run only the failing check.
+Keep the behavior the same:
 
-## Things NOT to Do
+- **Truthiness**: `if (name)` also rejects `''`. Put falsy values in the falsy arm first: `.with(P.nullish, '', …)` for strings, `.with(P.nullish, 0, NaN, …)` for numbers. The compiler does not catch this.
+- **Short circuit**: `a() && b()` skips `b()`, but `match([a(), b()])` runs both. For `user && user.active`, match one object: `{ active: true }` against `{ active: false }, P.nullish`.
+- **Values from outside** (API, storage, `JSON.parse` with a cast): the old `else` accepted a value the type does not list, but `.exhaustive()` throws `NonExhaustiveError`. Keep the old result with `.exhaustive((unexpected) => oldDefault)`.
+- **`await`** in an arm: make that handler `async` and `await` the whole `match`.
 
-- **Don't refactor plain TS single-condition if-chains.** They're structurally safe; ts-pattern just adds a dependency without preventing real bugs.
-- **Don't add `.otherwise(() => null)` to silence exhaustiveness errors.** That defeats the purpose. Either handle the variant or use `.exhaustive()` and let the compiler complain.
-- **Don't refactor 2-3 branch logic.** react-rules.md draws the line at 4+ — respect it.
-- **Don't combine the refactor with unrelated cleanups.** One concern per commit; reviewers can verify behavior parity.
+Delete `assertNever` and `const _: never = x` checks that `.exhaustive()` replaces. Add a one-line comment above each `match()` that names the closed type.
 
-## References
+### 4. Prove
 
-- Project rule: `~/.claude/rules/react-rules.md` — "ts-pattern Usage" section
-- ts-pattern docs (live): Context7 `/gvergnaud/ts-pattern`
-- Validated examples in `skills-desktop`:
-  - `src/renderer/src/components/UpdateToast.tsx` — 6-state union, four match blocks
-  - `src/renderer/src/components/skills/FileContent.tsx` — 4-variant `PreviewContent` JSX dispatch
-- Counter-example (intentionally not refactored): `src/renderer/src/components/skills/agentSelectionHelpers.ts:getOccupiedAgentReason` — plain TS single-condition if-chain
+Run the project's typecheck, lint and tests at the same time. The typecheck is the judge:
+
+| Error | Meaning |
+|---|---|
+| `Type 'NonExhaustiveError<X>' has no call signatures` | `X` has no arm. Add it. If `X` is `number`, `string` or `unknown`, the type is open: restore the old code |
+| TS2769 `No overload matches this call` on `.with` | The pattern can never match the type, or the handler is not a function |
+
+The typecheck misses two things, so check them by eye:
+
+- **A `match` with no `.exhaustive()`** compiles, and its handlers still run.
+- **Two classes with the same shape**: `P.instanceOf(A)` alone also "proves" `B`.
+
+If a test fails, fix or restore that one file, then rerun the failed check.
+
+### 5. Report
+
+List the files converted, and the branches left with the reason for each kind (open type, or code that cannot move into a handler). Keep unrelated cleanups out of the diff.
+
+## API by Version
+
+Latest is 5.9.2 (2026-10-14), checked on 2026-12-30 with TypeScript 7.1.2. See the [releases](https://github.com/gvergnaud/ts-pattern/releases) for newer ones.
+
+| Version | Change |
+|---|---|
+| 5.7.0 | `.exhaustive(handler)` takes a fallback for values outside the type |
+| 5.7.1 | An optional discriminant (`{ type?: 'one' }`) needs `{ type: P.optional(undefined) }`. `{ type: undefined }` no longer proves it |
+| 5.8.0 | `.narrow()` removes handled cases from nested unions, so later handlers get the exact type. `.exhaustive()` does not need it |
+| 5.9.0 | `P.record(key, value)` matches when all entries match. The package is tree-shakable |
+| 5.9.1 | Faster type checking. An invalid `.with()` now reports TS2769 |
+| 5.9.2 | Type errors name `Pattern<…>` instead of internal types |
